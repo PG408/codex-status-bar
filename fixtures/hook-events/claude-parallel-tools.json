@@ -12,7 +12,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "thinking"
           }
         }
@@ -27,13 +27,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "tool",
             "label": "Using tool"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "plan"
           ]
         }
@@ -51,13 +51,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "tool",
             "label": "Running cmd"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "plan",
             "sleep"
           ]
@@ -73,13 +73,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "tool",
             "label": "Running cmd"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "sleep"
           ]
         }
@@ -94,13 +94,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "thinking",
             "label": "Thinking"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": []
+          "claude-local_11111111-1111-4111-8111-111111111111": []
         }
       }
     },
@@ -113,13 +113,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "tool",
             "label": "Reading"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "read"
           ]
         }
@@ -134,13 +134,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "tool",
             "label": "Editing"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "read",
             "edit"
           ]
@@ -156,13 +156,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "tool",
             "label": "Reading"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "read"
           ]
         }
@@ -177,13 +177,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "thinking",
             "label": "Thinking"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": []
+          "claude-local_11111111-1111-4111-8111-111111111111": []
         }
       }
     },
@@ -196,13 +196,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "tool",
             "label": "Running cmd"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "permission"
           ]
         }
@@ -217,13 +217,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "permission",
             "label": "Awaiting permission"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "permission"
           ]
         }
@@ -238,13 +238,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "permission",
             "label": "Awaiting permission"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "permission",
             "parallel-read"
           ]
@@ -260,13 +260,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "permission",
             "label": "Awaiting permission"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "permission"
           ]
         }
@@ -281,13 +281,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "thinking",
             "label": "Thinking"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": []
+          "claude-local_11111111-1111-4111-8111-111111111111": []
         }
       }
     },
@@ -300,13 +300,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "tool",
             "label": "Running cmd"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "stop-tool"
           ]
         }
@@ -319,12 +319,12 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "done"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": []
+          "claude-local_11111111-1111-4111-8111-111111111111": []
         }
       }
     },
@@ -337,7 +337,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "thinking"
           }
         }
@@ -352,13 +352,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "tool",
             "label": "Running cmd"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "failed-tool"
           ]
         }
@@ -371,12 +371,12 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "done"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": []
+          "claude-local_11111111-1111-4111-8111-111111111111": []
         }
       }
     },
@@ -389,12 +389,12 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "done"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": []
+          "claude-local_11111111-1111-4111-8111-111111111111": []
         }
       }
     },
@@ -407,7 +407,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "thinking"
           }
         }
@@ -422,13 +422,13 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "tool",
             "label": "Reading"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": [
+          "claude-local_11111111-1111-4111-8111-111111111111": [
             "new-turn-old-tool"
           ]
         }
@@ -442,12 +442,12 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "thinking"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": []
+          "claude-local_11111111-1111-4111-8111-111111111111": []
         }
       }
     },
@@ -458,12 +458,12 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "done"
           }
         },
         "mainToolIds": {
-          "claude-desktop-test": []
+          "claude-local_11111111-1111-4111-8111-111111111111": []
         }
       }
     }

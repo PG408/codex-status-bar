@@ -10,11 +10,16 @@ function providerFromArgs(argv = process.argv) {
 }
 
 // 仅依据显式桌面环境接收事件，不从终端环境或 payload 推断来源。
-function adaptClaudeHook(event, payload, env, previous = {}) {
+function claudeSessionId(payload, env) {
+  return env.CLAUDE_CODE_HOST_SESSION_ID?.toLowerCase() || payload.session_id || payload.sessionId || "";
+}
+
+function adaptClaudeHook(event, payload, env, previous = {}, desktopSession = null) {
   const hostSessionId = env.CLAUDE_CODE_HOST_SESSION_ID || "";
   if (env.CLAUDE_CODE_ENTRYPOINT !== "claude-desktop" ||
       !/^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(hostSessionId) ||
-      typeof payload.session_id !== "string" || !payload.session_id.trim()) return null;
+      typeof payload.session_id !== "string" || !payload.session_id.trim() ||
+      desktopSession?.cliSessionId !== payload.session_id) return null;
   if (["PreToolUse", "PostToolUse", "PostToolUseFailure"].includes(event) &&
       String(payload.tool_name || "").startsWith("mcp__ccd_turn__")) return null;
   if (event === "Notification" ||
@@ -23,7 +28,8 @@ function adaptClaudeHook(event, payload, env, previous = {}) {
     const key = String(payload.agent_id || "").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 80);
     if (!key || !previous.statusFacts?.subagents?.[key]) return null;
   }
-  const adapted = { ...payload, turn_id: payload.prompt_id || "" };
+  const adapted = { ...payload, session_id: claudeSessionId(payload, env),
+    cli_session_id: payload.session_id, turn_id: payload.prompt_id || "" };
   if (payload.tool_name === "AskUserQuestion") adapted.tool_name = "request_user_input";
   if (event === "PostToolUseFailure") event = "PostToolUse";
   if (event === "StopFailure") {
@@ -37,10 +43,11 @@ function adaptClaudeHook(event, payload, env, previous = {}) {
 }
 
 function claudeSessionFields(payload, previous, env) {
-  const hostSessionId = env.CLAUDE_CODE_HOST_SESSION_ID;
+  const hostSessionId = claudeSessionId(payload, env);
   return {
     provider: "claude",
     hostSessionId,
+    cliSessionId: payload.cli_session_id || payload.session_id || previous.cliSessionId || "",
     entrypoint: "claude-desktop",
     entrypointSource: "env",
     termProgram: "",
@@ -70,4 +77,4 @@ function claudeTranscriptSignal(object) {
     turnId: object.promptId || object.turnPromptId || "" };
 }
 
-module.exports = { adaptClaudeHook, claudeSessionFields, claudeTranscriptSignal, providerFromArgs };
+module.exports = { adaptClaudeHook, claudeSessionId, claudeSessionFields, claudeTranscriptSignal, providerFromArgs };

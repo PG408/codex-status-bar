@@ -187,7 +187,9 @@ small display records under:
 ~/.agent-status-bar/state.d/<session_id>.json
 ```
 
-Claude desktop records use `claude-<session_id>.json` in the same directory.
+Claude desktop records use `claude-local_<uuid>.json` in the same directory.
+The desktop host is the stable identity; CLI ids are recorded separately and
+verified against desktop metadata so nested CLI processes cannot overwrite it.
 The menu combines both providers using the same priorities, timers, sounds and
 Hide Idle Sessions preference. Its top line summarizes visible running and
 attention sessions. `Needs You` pins permission and input requests above project

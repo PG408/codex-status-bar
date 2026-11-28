@@ -11,7 +11,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "idle"
           }
         }
@@ -26,7 +26,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "thinking"
           }
         }
@@ -41,7 +41,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "needs_input"
           }
         }
@@ -56,7 +56,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "needs_input"
           }
         },
@@ -72,7 +72,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "needs_input"
           }
         }
@@ -87,7 +87,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "needs_input"
           }
         }
@@ -102,7 +102,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "needs_input"
           }
         }
@@ -117,7 +117,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "tool"
           }
         }
@@ -132,7 +132,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "thinking"
           }
         }
@@ -145,7 +145,7 @@
       },
       "expect": {
         "sessions": {
-          "claude-desktop-test": {
+          "claude-local_11111111-1111-4111-8111-111111111111": {
             "state": "done"
           }
         }

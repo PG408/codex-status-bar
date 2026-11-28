@@ -50,6 +50,21 @@ enum CompletionNoticeRules {
     static let unreadLifetime: Double = 3600
     static let bannerLifetime: Double = 8
 
+    static func rekeySessions(_ aliases: [String: String], from state: CompletionNoticeState) -> CompletionNoticeState {
+        var result = state
+        result.unread = [:]
+        for (id, unread) in state.unread.sorted(by: { $0.key < $1.key }) {
+            let identity = aliases[id] ?? id
+            if let existing = result.unread[identity], existing.completedAt >= unread.completedAt { continue }
+            result.unread[identity] = unread
+        }
+        if let banner = state.banner, let identity = aliases[banner.sessionId] {
+            result.banner = CompletionNoticeBanner(sessionId: identity, provider: banner.provider, name: banner.name,
+                expiresAt: banner.expiresAt, additionalCount: banner.additionalCount)
+        }
+        return result
+    }
+
     static func removingSessions(_ ids: Set<String>, from state: CompletionNoticeState) -> CompletionNoticeState {
         var result = state
         // 清理未读记录，不提前撤销已经显示且尚未到期的提示。

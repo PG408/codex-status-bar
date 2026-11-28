@@ -62,9 +62,13 @@ async function check(name, action) {
     fs.mkdirSync(path.dirname(moved), { recursive: true }); fs.renameSync(app, moved);
     for (let index = 0; index < 2; index++) {
       const id = index ? "moved-claude" : "moved-codex";
+      const host = "local_11111111-1111-4111-8111-111111111111";
+      const metadata = path.join(home, "Library/Application Support/Claude/claude-code-sessions/account/org", host + ".json");
+      fs.mkdirSync(path.dirname(metadata), { recursive: true });
+      fs.writeFileSync(metadata, JSON.stringify({ sessionId: host, cliSessionId: id }));
       run("/bin/sh", ["-c", hook(settingsPaths[index], "UserPromptSubmit")], { input: JSON.stringify({ session_id: id, transcript_path: path.join(dir, id + ".jsonl") }),
         env: { ...env, CLAUDE_CODE_ENTRYPOINT: "claude-desktop", CLAUDE_CODE_HOST_SESSION_ID: "local_11111111-1111-4111-8111-111111111111" } });
-      assert.equal(JSON.parse(fs.readFileSync(path.join(runtimeRoot, "state.d", (index ? "claude-" : "") + id + ".json"))).state, "thinking");
+      assert.equal(JSON.parse(fs.readFileSync(path.join(runtimeRoot, "state.d", index ? "claude-" + host + ".json" : id + ".json"))).state, "thinking");
     }
   });
   await check("generation swap preserves lazy requires in an in-flight real writer", async () => {

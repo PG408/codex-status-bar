@@ -5,7 +5,9 @@ const fs = require("fs");
 const path = require("path");
 const { CLAUDE_EVENT_SPECS, removeOwnHooks } = require("./lib/hook-manager");
 
-// 失败方式在实现前记录于 docs/claude-support-validation.md。
+// 失败方式：继承桌面环境的嵌套 CLI 覆盖父状态；元数据延迟导致永久忽略；
+// CLI 换号丢计时/标题或产生重复文件；迁移误选旧 done、误报完成、丢未读/已读；
+// 迁移与 hook 并发覆盖新状态；无 host、不同 host 或 Codex 被错误合并。
 // 所有安装、事件执行和元数据变更都使用隔离 HOME；原生层只记录打开和声音决策。
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, ".tmp", "claude-support-e2e");
@@ -84,10 +86,14 @@ function installedHook(event, payload, overrides = {}) {
   const stdout = run("/bin/sh", ["-c", own.command], { env: { ...env, ...overrides }, input: JSON.stringify(payload) });
   assert.equal(stdout, "", "hook stdout must remain empty");
 }
+function desktopCLI(id) {
+  json(path.join(metadataRoot, "account", "org", host + ".json"), { sessionId: host, cliSessionId: id });
+}
 function state(id) {
-  return JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", `claude-${id}.json`)));
+  return JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", `claude-${host}.json`)));
 }
 check("concurrent Claude tool hooks retain all calls and retire them individually", () => {
+  desktopCLI("concurrent-tools");
   installedHook("UserPromptSubmit", { session_id: "concurrent-tools", prompt_id: "parallel-prompt" });
   const output = run(process.execPath, ["-e", `
     const cp = require("child_process");
@@ -117,7 +123,7 @@ check("concurrent Claude tool hooks retain all calls and retire them individuall
       console.log(JSON.stringify({ started, remaining, completed: read() }));
     })().catch(error => { console.error(error); process.exitCode = 1; });
   `, path.join(root, "scripts", "agent-status-writer.js"),
-  path.join(env.AGENT_STATUSBAR_DIR, "state.d", "claude-concurrent-tools.json")]);
+  path.join(env.AGENT_STATUSBAR_DIR, "state.d", `claude-${host}.json`)]);
   const replay = JSON.parse(output);
   assert.equal(Object.keys(replay.started.statusFacts.runningMainTools).length, 16);
   assert.equal(replay.started.state, "tool");
@@ -128,13 +134,14 @@ check("concurrent Claude tool hooks retain all calls and retire them individuall
   json(path.join(dir, "concurrent-tools.json"), replay);
 });
 check("repeated normal Stop preserves completion time across restart and cleanup", () => {
+  desktopCLI("completion-replay");
   installedHook("UserPromptSubmit", { session_id: "completion-replay", prompt_id: "replayed-prompt" });
   installedHook("Stop", { session_id: "completion-replay" });
   const completed = state("completion-replay");
   assert.equal(completed.taskRecord.state, "completed");
   const originalTime = completed.taskRecord.completedAt - 60;
   completed.taskRecord.completedAt = originalTime;
-  json(path.join(env.AGENT_STATUSBAR_DIR, "state.d", "claude-completion-replay.json"), completed);
+  json(path.join(env.AGENT_STATUSBAR_DIR, "state.d", `claude-${host}.json`), completed);
   installedHook("Stop", { session_id: "completion-replay" });
   assert.equal(state("completion-replay").taskRecord.completedAt, originalTime);
   installedHook("SessionEnd", { session_id: "completion-replay" });
@@ -151,6 +158,7 @@ check("installed hooks capture both real interruption shapes and a subsequent ne
   const cases = [];
   for (const [index, marker] of ["[Request interrupted by user]", "[Request interrupted by user for tool use]"].entries()) {
     const id = `interrupted-${index}`;
+    desktopCLI(id);
     const transcript = path.join(home, ".claude", "projects", "isolated", `${id}.jsonl`);
     fs.mkdirSync(path.dirname(transcript), { recursive: true });
     fs.writeFileSync(transcript, "");
@@ -172,6 +180,44 @@ check("installed hooks capture both real interruption shapes and a subsequent ne
   json(path.join(dir, "interruption-cases.json"), cases);
 });
 
+check("CLI rotation reuses one host file and inherited nested environments cannot overwrite it", () => {
+  desktopCLI("parent-a");
+  installedHook("SessionStart", { session_id: "parent-a", source: "startup", session_title: "Parent" });
+  installedHook("UserPromptSubmit", { session_id: "parent-a", prompt_id: "host-turn", session_title: "Parent" });
+  const origin = state().taskRecord.startedAt;
+  installedHook("PreCompact", { session_id: "parent-a" });
+  desktopCLI("parent-b");
+  installedHook("SessionStart", { session_id: "parent-b", source: "compact" });
+  assert.equal(state().sessionId, host);
+  assert.equal(state().cliSessionId, "parent-b");
+  assert.equal(state().taskRecord.startedAt, origin);
+  assert.equal(state().threadName, "Parent");
+  installedHook("PreToolUse", { session_id: "parent-b", tool_name: "Bash", tool_use_id: "parent-tool" });
+  const statePath = path.join(env.AGENT_STATUSBAR_DIR, "state.d", `claude-${host}.json`);
+  const before = fs.readFileSync(statePath);
+  for (const event of ["SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"]) {
+    installedHook(event, { session_id: "nested-cli", source: "startup", prompt_id: "nested-turn", tool_name: "Bash" });
+    assert.deepEqual(fs.readFileSync(statePath), before, event + " must not change parent bytes");
+  }
+  const files = fs.readdirSync(path.dirname(statePath)).filter(file => file.endsWith(".json"));
+  assert.deepEqual(files, [`claude-${host}.json`]);
+  json(path.join(dir, "host-rotation.json"), { files, state: state() });
+});
+check("missing or stale desktop metadata is retried on later events", () => {
+  const statePath = path.join(env.AGENT_STATUSBAR_DIR, "state.d", `claude-${host}.json`);
+  const before = fs.readFileSync(statePath);
+  const metadataPath = path.join(metadataRoot, "account", "org", host + ".json");
+  fs.unlinkSync(metadataPath);
+  installedHook("SessionStart", { session_id: "restored-cli", source: "resume" });
+  desktopCLI("parent-b");
+  installedHook("UserPromptSubmit", { session_id: "restored-cli", prompt_id: "restore-turn" });
+  assert.deepEqual(fs.readFileSync(statePath), before);
+  desktopCLI("restored-cli");
+  installedHook("UserPromptSubmit", { session_id: "restored-cli", prompt_id: "restore-turn" });
+  assert.equal(state().cliSessionId, "restored-cli");
+  assert.equal(state().state, "thinking");
+});
+
 check("native presentation, liveness, sounds, clicks, metadata and archive replay", () => {
   const swift = fs.readFileSync(path.join(root, "Sources", "main.swift"), "utf8");
   function block(signature) {
@@ -190,7 +236,8 @@ check("native presentation, liveness, sounds, clicks, metadata and archive repla
     "playCompletionSoundIfNeeded()", "notificationSnapshots()", "completionNoticeSessions()", "updateCompletionNotices(", "isDisplayableSession(_",
     "isArchivedThread(_", "isDeletedThread(_", "isActiveState(_", "statePathForSession(_", "markArchivedSessionDone(_",
     "isSuppressedSession(_", "sessionName(for", "surfaceTag(for", "openSession(_", "isDesktopSession(_",
-    "effectiveState(\n", "clearInterruptedClaudeTools(_", "transcriptTerminalState(\n", "transcriptTail(ofFileAt", "presentationStartedAt(for"];
+    "effectiveState(\n", "clearInterruptedClaudeTools(_", "transcriptTerminalState(\n", "transcriptTail(ofFileAt", "presentationStartedAt(for",
+    "reloadSessions()", "migrateClaudeStateFiles()", "stateFileNames()", "removeCorruptSessionFile(_", "markCompletionRead(_"];
   const source = `
 import Foundation
 import Darwin
@@ -209,7 +256,7 @@ ${block("    struct Session {")}
     var completionNotices = CompletionNoticeState()
     let completionUnreadStore = CompletionUnreadStore(path: ${JSON.stringify(path.join(dir, "unread-completions.json"))})
     var completionSoundObserver = CompletionSoundObserver()
-    let notificationObservationStartedAt = Date().timeIntervalSince1970 - 600
+    var notificationObservationStartedAt = Date().timeIntervalSince1970 - 600
     var playNotificationSounds = true
     var playedSounds: [String] = []
     func playSystemSound(named name: String) { playedSounds.append(name) }
@@ -219,7 +266,12 @@ ${block("    struct Session {")}
     var fileMTimes: [String: Date] = [:]
     var indexedSessionIds: Set<String> = []
     var deletedSessionIds: Set<String> = ["desktop-test"]
-    let stateDir = ${JSON.stringify(path.join(env.AGENT_STATUSBAR_DIR, "state.d"))}
+    var stateDir = ${JSON.stringify(path.join(env.AGENT_STATUSBAR_DIR, "state.d"))}
+    var legacyMTime = Date.distantPast
+    func refreshSessionIndex() -> Bool { false }
+    func refreshDeletedThreads() -> Bool { false }
+    func loadLegacyStateIfNeeded() -> Bool { false }
+    func applyTitle() {}
     let defaultThreadName = "Unknown"
     func refreshV2SubagentStates() {}
     func focusTarget(for session: Session) -> Session.FocusTarget { session.focusTarget }
@@ -292,13 +344,13 @@ ${functions.map(name => block("    func " + name)).join("\n")}
         }
         let normal = (fixtures["results"] as! [[String: Any]]).first { $0["name"] as? String == "claude-normal" }!
         let firstPrompt = (normal["steps"] as! [[String: Any]])[1]["states"] as! [String: [String: Any]]
-        let object = firstPrompt["claude-desktop-test"]!
-        let session = NativeController.Session(json: object, id: "claude-desktop-test")
+        let object = firstPrompt["claude-${host}"]!
+        let session = NativeController.Session(json: object, id: "claude-${host}")
         controller.sessions[session.id] = session
         let metadataURL = URL(fileURLWithPath: ${JSON.stringify(path.join(metadataRoot, "account", "org", host + ".json"))})
         try FileManager.default.createDirectory(at: metadataURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         func metadata(_ title: Any, _ archived: Bool, _ cliId: String? = nil) throws {
-            try JSONSerialization.data(withJSONObject: ["sessionId": "${host}", "cliSessionId": cliId ?? session.sessionId,
+            try JSONSerialization.data(withJSONObject: ["sessionId": "${host}", "cliSessionId": cliId ?? session.cliSessionId,
                 "title": title, "isArchived": archived, "lastActivityAt": 123]).write(to: metadataURL)
             controller.refreshThreadMetadata()
         }
@@ -345,13 +397,13 @@ ${functions.map(name => block("    func " + name)).join("\n")}
         try metadata("Fork host title", false, "parent-cli-session")
         let wrongHost = "local_22222222-2222-4222-8222-222222222222"
         let wrongURL = metadataURL.deletingLastPathComponent().appendingPathComponent(wrongHost + ".json")
-        try JSONSerialization.data(withJSONObject: ["sessionId": wrongHost, "cliSessionId": session.sessionId,
+        try JSONSerialization.data(withJSONObject: ["sessionId": wrongHost, "cliSessionId": session.cliSessionId,
             "title": "Wrong parent title", "lastActivityAt": 99999]).write(to: wrongURL)
         controller.refreshThreadMetadata()
         check(controller.sessionName(for: session) == "Fork host title", "fork host identity wins over conflicting CLI match")
         check(controller.claudeMissingSince[session.id] == nil && !controller.isDisappearedClaudeSession(resting, now: 99999),
               "metadata reappearance clears missing observation and restores visibility")
-        let fallback = controller.claudeMetadataStore.snapshot(for: [ClaudeSessionReference(id: "legacy", hostSessionId: "", cliSessionId: session.sessionId)])
+        let fallback = controller.claudeMetadataStore.snapshot(for: [ClaudeSessionReference(id: "legacy", hostSessionId: "", cliSessionId: session.cliSessionId)])
         check(fallback.metadata["legacy"]?.title == "Wrong parent title", "CLI identity remains a fallback")
         try metadata("Archived fork", true, "parent-cli-session")
         check(controller.isArchivedThread(session), "fork archive uses host identity")
@@ -375,6 +427,123 @@ ${functions.map(name => block("    func " + name)).join("\n")}
         check(controller.completionUnreadStore.load()[session.id] == nil, "deleted unread record is removed from persistence")
         NSWorkspace.shared.opened = []; controller.openSession(completed)
         check(NSWorkspace.shared.opened.isEmpty, "stale menu click cannot reopen deleted host")
+
+        let migrationHost = "local_33333333-3333-4333-8333-333333333333"
+        let canonical = "claude-" + migrationHost
+        let oldId = "claude-old-cli", newId = "claude-new-cli"
+        let observedAt = Date().timeIntervalSince1970 - 10
+        let hostMetadata = metadataURL.deletingLastPathComponent().appendingPathComponent(migrationHost + ".json")
+        try JSONSerialization.data(withJSONObject: ["sessionId": migrationHost, "cliSessionId": "new-cli", "title": "Migrated", "isArchived": false]).write(to: hostMetadata)
+        func legacyRecord(_ cli: String, state: String, ts: Double) -> [String: Any] {
+            var value = object
+            value.removeValue(forKey: "cliSessionId")
+            value["sessionId"] = cli; value["hostSessionId"] = migrationHost
+            value["state"] = state; value["ts"] = ts; value["transcript"] = ""
+            value["taskRecord"] = ["state": state == "done" ? "completed" : "running", "turnId": "same-prompt",
+                "startedAt": observedAt - 10, "completedAt": state == "done" ? observedAt + 1 : 0]
+            value["statusFacts"] = ["main": ["state": state, "turnId": "same-prompt", "startedAt": observedAt - 10],
+                "subagents": [:], "pendingUserInputs": [:]] as [String: Any]
+            return value
+        }
+        func writeState(_ value: [String: Any], id: String, to target: NativeController) throws {
+            try FileManager.default.createDirectory(atPath: target.stateDir, withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: value).write(to: URL(fileURLWithPath: target.statePathForSession(id)))
+        }
+        for scenario in ["active", "both-done-observed", "both-done-fresh", "locked"] {
+            let target = NativeController()
+            target.stateDir = ${JSON.stringify(dir)} + "/migration-" + scenario + "/state.d"
+            let old = legacyRecord("old-cli", state: "done", ts: observedAt + 2)
+            let fresh = legacyRecord("new-cli", state: ["active", "locked"].contains(scenario) ? "tool" : "done", ts: observedAt + 3)
+            try writeState(old, id: oldId, to: target); try writeState(fresh, id: newId, to: target)
+            if scenario != "both-done-fresh" {
+                target.completionNotices.unread[oldId] = UnreadCompletion(turnId: "same-prompt", completedAt: observedAt + 1)
+            }
+            if scenario == "both-done-observed" {
+                target.completionNotices.unread[newId] = UnreadCompletion(turnId: "same-prompt", completedAt: observedAt + 1)
+                target.completionNotices.banner = CompletionNoticeBanner(sessionId: oldId, provider: "claude", name: "Already noticed",
+                    expiresAt: observedAt + 16, additionalCount: 2)
+                _ = target.completionSoundObserver.consume([oldId: SessionNotificationSnapshot(state: "done", timestamp: observedAt + 2,
+                    turnId: "same-prompt", completedAt: observedAt + 1)], observationStartedAt: observedAt)
+            }
+            target.completionUnreadStore.save(target.completionNotices.unread)
+            let lockURL = URL(fileURLWithPath: target.statePathForSession(canonical) + ".lock")
+            if scenario == "locked" {
+                try Data(String(ProcessInfo.processInfo.processIdentifier).utf8).write(to: lockURL)
+                _ = target.reloadSessions()
+                check(target.sessions.count == 1 && target.sessions[newId]?.state == .tool &&
+                      FileManager.default.fileExists(atPath: target.statePathForSession(oldId)), "busy migration lock keeps one latest row without deleting source files")
+                try FileManager.default.removeItem(at: lockURL)
+            }
+            _ = target.reloadSessions(); target.updateCompletionNotices()
+            check(target.sessions.count == 1 && target.sessions[canonical]?.sessionId == migrationHost &&
+                  target.sessions[canonical]?.cliSessionId == "new-cli" && target.sessions[canonical]?.ts == observedAt + 3,
+                  scenario + " selects latest state and uses stable host identity")
+            check(!FileManager.default.fileExists(atPath: target.statePathForSession(oldId)) &&
+                  !FileManager.default.fileExists(atPath: target.statePathForSession(newId)), scenario + " removes both legacy CLI files")
+            check(target.sessions[canonical].map { target.isDisplayableSession($0) } == true, scenario + " retains one visible host session")
+            if ["active", "locked"].contains(scenario) {
+                check(target.playedSounds.isEmpty && target.completionNotices.unread.isEmpty && target.completionNotices.banner == nil,
+                      scenario + " discarded old done is silent and new running turn clears unread")
+            } else if scenario == "both-done-observed" {
+                check(target.playedSounds.isEmpty && target.completionNotices.unread.count == 1 &&
+                      target.completionNotices.unread[canonical]?.completedAt == observedAt + 1 &&
+                      target.completionNotices.banner?.sessionId == canonical && target.completionNotices.banner?.expiresAt == observedAt + 16 &&
+                      target.completionNotices.banner?.additionalCount == 2, "migration preserves unread, banner lifetime and consumed completion identity")
+            } else {
+                check(target.playedSounds == ["Glass"] && target.completionNotices.unread.count == 1 &&
+                      target.completionNotices.banner?.sessionId == canonical && target.completionNotices.banner?.additionalCount == 0,
+                      "two fresh done files authorize exactly one completion for the winner")
+            }
+            let canonicalURL = URL(fileURLWithPath: target.statePathForSession(canonical))
+            let bytes = try Data(contentsOf: canonicalURL)
+            let sounds = target.playedSounds
+            _ = target.reloadSessions(); target.updateCompletionNotices()
+            check(try Data(contentsOf: canonicalURL) == bytes && target.playedSounds == sounds,
+                  scenario + " repeated loading is idempotent and never replays completion")
+            if scenario.hasPrefix("both-done") {
+                let unreadRestart = NativeController(); unreadRestart.stateDir = target.stateDir
+                unreadRestart.notificationObservationStartedAt = Date().timeIntervalSince1970
+                unreadRestart.completionNotices.unread = unreadRestart.completionUnreadStore.load()
+                _ = unreadRestart.reloadSessions(); unreadRestart.updateCompletionNotices()
+                check(unreadRestart.completionNotices.unread.count == 1 && unreadRestart.completionNotices.unread[canonical] != nil &&
+                      unreadRestart.playedSounds.isEmpty && unreadRestart.completionNotices.banner == nil,
+                      scenario + " unread survives restart under host key without a new completion")
+            }
+            target.markCompletionRead(canonical)
+            check(target.completionNotices.unread.isEmpty && target.completionUnreadStore.load().isEmpty,
+                  scenario + " clicking canonical row clears persisted unread")
+            try writeState(old, id: oldId, to: target)
+            _ = target.reloadSessions(); target.updateCompletionNotices()
+            check(target.playedSounds == sounds && target.completionNotices.unread.isEmpty && target.completionNotices.banner == nil,
+                  scenario + " old file reappearance cannot resurrect a read completion")
+            NSWorkspace.shared.opened = []; target.openSession(target.sessions[canonical]!)
+            check(NSWorkspace.shared.opened == ["claude://claude.ai/epitaxy/" + migrationHost], scenario + " canonical row opens same desktop host")
+            let restarted = NativeController(); restarted.stateDir = target.stateDir
+            restarted.notificationObservationStartedAt = Date().timeIntervalSince1970
+            restarted.completionNotices.unread = restarted.completionUnreadStore.load()
+            _ = restarted.reloadSessions(); restarted.updateCompletionNotices()
+            check(restarted.sessions[canonical] != nil && restarted.playedSounds.isEmpty && restarted.completionNotices.unread.isEmpty,
+                  scenario + " restart preserves read state and stable row identity")
+        }
+        let independent = NativeController()
+        independent.stateDir = ${JSON.stringify(dir)} + "/independent-identities/state.d"
+        var untouched: [String: Data] = [:]
+        for id in ["claude-one-cli", "claude-two-cli", "codex-keep"] {
+            var value = legacyRecord(id, state: "idle", ts: observedAt + 3)
+            value["hostSessionId"] = id == "codex-keep" ? migrationHost : ""
+            if id == "codex-keep" { value["provider"] = "codex" }
+            try writeState(value, id: id, to: independent)
+            untouched[id] = try Data(contentsOf: URL(fileURLWithPath: independent.statePathForSession(id)))
+        }
+        var separate = legacyRecord("separate-cli", state: "idle", ts: observedAt + 3)
+        let separateHost = "local_44444444-4444-4444-8444-444444444444"
+        separate["hostSessionId"] = separateHost
+        try writeState(separate, id: "claude-separate-cli", to: independent)
+        _ = independent.reloadSessions()
+        check(independent.sessions.count == 4 && independent.sessions["claude-one-cli"] != nil && independent.sessions["claude-two-cli"] != nil &&
+              independent.sessions["claude-" + separateHost] != nil, "missing host, separate host and Codex keep independent identities")
+        check(try untouched.allSatisfy { id, bytes in try Data(contentsOf: URL(fileURLWithPath: independent.statePathForSession(id))) == bytes },
+              "migration preserves no-host Claude and Codex files byte-for-byte")
         check(SessionStateRules.shouldKeepRunning(codexRunning: false, claudeRunning: true, hasLiveSession: false), "Claude app prevents auto exit")
         check(SessionStateRules.shouldKeepRunning(codexRunning: false, claudeRunning: false, hasLiveSession: true), "active Claude session prevents auto exit")
         check(!SessionStateRules.shouldKeepRunning(codexRunning: false, claudeRunning: false, hasLiveSession: false), "no host or session permits auto exit")
@@ -397,7 +566,7 @@ extension CompletionSoundObserver {
   const sourcePath = path.join(dir, "Replay.swift");
   fs.writeFileSync(sourcePath, source);
   const sources = ["SessionStateRules", "SessionVisibilityRules", "TranscriptStateRules", "TaskTimingStore",
-    "NotificationSoundRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "SessionMenuRules", "CompletionNoticeRules", "CompletionUnreadStore"].map(name => path.join(root, "Sources", name + ".swift"));
+    "NotificationSoundRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "SessionMenuRules", "CompletionNoticeRules", "CompletionUnreadStore", "ClaudeSessionIdentityRules", "ClaudeSessionStateMigrator"].map(name => path.join(root, "Sources", name + ".swift"));
   run("/usr/bin/swiftc", [...sources, sourcePath, "-o", path.join(dir, "native-replay")]);
   const native = cp.spawnSync(path.join(dir, "native-replay"), [], { env, encoding: "utf8", timeout: 30000 });
   if (fs.existsSync(path.join(dir, "native.json"))) report.native = JSON.parse(fs.readFileSync(path.join(dir, "native.json"))).results;

@@ -34,6 +34,13 @@ enum NotificationSoundRules {
 struct CompletionSoundObserver {
     private var notified: Set<String> = []
 
+    mutating func rekeySessions(_ aliases: [String: String]) {
+        notified = Set(notified.map { key in
+            guard let separator = key.firstIndex(of: "\u{1f}"), let id = aliases[String(key[..<separator])] else { return key }
+            return NotificationSoundRules.completionKey(sessionId: id, turnId: String(key[key.index(after: separator)...]))
+        })
+    }
+
     mutating func consume(
         _ snapshots: [String: SessionNotificationSnapshot],
         observationStartedAt: Double

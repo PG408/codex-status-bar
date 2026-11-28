@@ -10,7 +10,8 @@ const { resolveSessionSurface } = require("./lib/session-surface");
 const { shouldSuppressSession } = require("./lib/session-visibility");
 const { normalizeHookPayload } = require("./lib/transcript-session");
 const { readTaskRecord, readClaudeInterruption } = require("./lib/task-record");
-const { adaptClaudeHook, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
+const { adaptClaudeHook, claudeSessionId, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
+const { readClaudeDesktopSession } = require("./lib/claude-session-metadata");
 
 const event = process.argv[2] || "unknown";
 const provider = providerFromArgs();
@@ -105,7 +106,12 @@ function labelForTool(toolName) {
 }
 
 function sessionIdFor(payload) {
-  return safeId(payload.session_id || payload.sessionId);
+  return safeId(provider === "claude" ? claudeSessionId(payload, process.env) : payload.session_id || payload.sessionId);
+}
+
+function adaptDesktopEvent(event, payload, previous) {
+  return adaptClaudeHook(event, payload, process.env, previous,
+    readClaudeDesktopSession(process.env.CLAUDE_CODE_HOST_SESSION_ID));
 }
 
 function turnIdFor(payload) {
@@ -481,7 +487,7 @@ function wait(ms) {
 function writeStateForEvent(inputPayload, options = {}) {
   if (provider === "claude") {
     const sessionId = sessionIdFor(inputPayload);
-    if (!adaptClaudeHook(options.event || event, inputPayload, process.env, readPrevious(sessionId))) return false;
+    if (!adaptDesktopEvent(options.event || event, inputPayload, readPrevious(sessionId))) return false;
     return withClaudeSessionLock(sessionId, () => applyStateForEvent(inputPayload, options));
   }
   return applyStateForEvent(inputPayload, options);
@@ -526,7 +532,7 @@ function applyStateForEvent(inputPayload, options = {}) {
   if (!["codex", "claude"].includes(provider)) return false;
   const previous = readPrevious(sessionIdFor(inputPayload));
   const adapted = provider === "claude"
-    ? adaptClaudeHook(options.event || event, inputPayload, process.env, previous)
+    ? adaptDesktopEvent(options.event || event, inputPayload, previous)
     : { event: options.event || event, payload: inputPayload };
   if (!adapted) return false;
   const eventName = adapted.event;
@@ -719,7 +725,7 @@ function run() {
     payload = {};
   }
 
-  if (provider === "claude" && !adaptClaudeHook(event, payload, process.env, readPrevious(sessionIdFor(payload)))) {
+  if (provider === "claude" && !adaptDesktopEvent(event, payload, readPrevious(sessionIdFor(payload)))) {
     process.exit(0);
   }
   try {
@@ -749,4 +755,4 @@ function run() {
   process.exit(0);
 }
 
-module.exports = { writeStateForEvent };
+module.exports = { writeStateForEvent, withClaudeSessionLock };

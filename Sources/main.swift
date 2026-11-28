@@ -97,6 +97,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         var threadName: String
         var project: String
         var sessionId: String
+        var cliSessionId: String
         var provider: String
         var hostSessionId: String
         var completionState: String
@@ -134,6 +135,7 @@ final class StatusController: NSObject, NSMenuDelegate {
             self.threadName = object["threadName"] as? String ?? ""
             self.project = object["project"] as? String ?? ""
             self.sessionId = object["sessionId"] as? String ?? id
+            self.cliSessionId = object["cliSessionId"] as? String ?? self.sessionId
             self.provider = object["provider"] as? String ?? "codex"
             self.hostSessionId = object["hostSessionId"] as? String ?? ""
             self.turnId = object["turnId"] as? String ?? ""
@@ -583,9 +585,10 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     @discardableResult
     func reloadSessions() -> Bool {
+        let migration = migrateClaudeStateFiles()
         let sessionIndexChanged = refreshSessionIndex()
         let deletedThreadsChanged = refreshDeletedThreads()
-        let files = stateFileNames()
+        let files = stateFileNames().filter { !migration.supersededFiles.contains($0) }
         if files.isEmpty {
             let changed = loadLegacyStateIfNeeded()
             let hadMetadata = !threadMetadata.isEmpty
@@ -594,7 +597,7 @@ final class StatusController: NSObject, NSMenuDelegate {
             return changed || hadMetadata || sessionIndexChanged || deletedThreadsChanged
         }
 
-        var changed = false
+        var changed = migration.changed
         if sessions.keys.contains("legacy-state") {
             sessions["legacy-state"] = nil
             legacyMTime = .distantPast
@@ -627,6 +630,17 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
         playCompletionSoundIfNeeded()
         return changed || sessionIndexChanged || deletedThreadsChanged
+    }
+
+    @discardableResult
+    func migrateClaudeStateFiles() -> ClaudeStateMigrationResult {
+        ClaudeSessionStateMigrator.migrate(directory: stateDir) { aliases in
+            let next = CompletionNoticeRules.rekeySessions(aliases, from: completionNotices)
+            guard next.unread == completionNotices.unread || completionUnreadStore.save(next.unread) else { return false }
+            completionNotices = next
+            completionSoundObserver.rekeySessions(aliases)
+            return true
+        }
     }
 
     func notificationSnapshots() -> [String: SessionNotificationSnapshot] {
@@ -683,7 +697,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     func completionNoticeSessions() -> [CompletionNoticeSession] {
         sessions.values.map { session in
             CompletionNoticeSession(id: session.id, provider: session.provider,
-                cliSessionId: session.sessionId.isEmpty ? session.id : session.sessionId,
+                cliSessionId: session.provider == "claude" ? session.cliSessionId : (session.sessionId.isEmpty ? session.id : session.sessionId),
                 isCLI: surfaceTag(for: session) == "CLI", name: sessionName(for: session),
                 state: session.mainState.rawValue, turnId: session.notificationTurnId,
                 completedAt: completionTimestamp(for: session),
@@ -724,7 +738,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func refreshClaudeSessionMetadata(now: Double = Date().timeIntervalSince1970) {
         let references = sessions.values.filter { $0.provider == "claude" }.map {
-            ClaudeSessionReference(id: $0.id, hostSessionId: $0.hostSessionId, cliSessionId: $0.sessionId)
+            ClaudeSessionReference(id: $0.id, hostSessionId: $0.hostSessionId, cliSessionId: $0.cliSessionId)
         }
         guard !references.isEmpty else { claudeThreadMetadata = [:]; claudeMissingSince = [:]; return }
         let snapshot = claudeMetadataStore.snapshot(for: references)
@@ -991,6 +1005,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func cleanupSessionFilesOnStartup() {
+        migrateClaudeStateFiles()
         try? FileManager.default.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
         let now = Date().timeIntervalSince1970
         let fm = FileManager.default

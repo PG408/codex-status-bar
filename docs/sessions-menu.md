@@ -53,6 +53,25 @@ Source images are not bundled as new assets. Hover uses selected menu text
 color in light and dark appearances. Open menus
 refresh summary counts and rebuild sections when attention states change.
 
+Claude desktop identity is the host `local_<uuid>`, not the underlying CLI id.
+Hooks write `claude-local_<uuid>.json` with `sessionId` and `hostSessionId` set
+to the host; `cliSessionId` records the current CLI id for transcript/metadata
+fallback. Each hook must also match its input `session_id` against that host's
+metadata `cliSessionId`. Nested `claude -p` processes that inherit desktop
+environment variables fail this check and cannot write or overwrite state.
+Missing, unreadable or stale metadata is checked again on the next event.
+
+On startup and reload, legacy files with the same host are merged into the host
+file using the greatest `ts` (equal timestamps prefer the existing host file).
+Older files are removed without settling them as done or consuming completion
+events. Unread records and consumed completion keys move to the host key;
+duplicates merge, and an existing banner keeps its expiry and count. A new
+running turn still clears unread under the usual rules. Clicks, read receipts
+and later CLI rotations use the same host identity. Migration and writers share
+file locks; busy migrations retry while presenting only the latest record.
+Legacy records without a valid host remain separate under their CLI file ids;
+Codex identities are unchanged.
+
 Claude titles and archive status use desktop metadata matched first by the
 state record's `hostSessionId` (`local_<uuid>`); `cliSessionId` is a fallback.
 This keeps forked sessions addressable when their CLI identity differs from the
@@ -62,9 +81,10 @@ Archived Claude sessions are hidden and settled using the shared archive handlin
 Claude deletion renames `local_<uuid>.json` to `deleted_<uuid>` in the same
 account/org directory. The UUID filename is authoritative even when the file's
 CLI identity differs. A matching deleted marker removes the session from the
-menu, lead selection and its state file, clears its unread/banner record, and
+menu, lead selection and its state file, clears its unread record, and
 cannot produce a completion sound or new unread record. A stale menu click
-rechecks metadata and does not open a deleted host.
+rechecks metadata and does not open a deleted host. An already visible completion
+banner retains its eight-second lifetime.
 
 Missing metadata alone is not deletion. With readable metadata directories,
 absence of both names starts a continuous ten-minute observation. Only after

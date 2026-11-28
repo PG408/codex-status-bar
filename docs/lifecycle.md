@@ -112,6 +112,12 @@ Claude records use the same retention and idle-menu rules. Their desktop host
 is identified only by `com.anthropic.claudefordesktop`; Codex running state
 cannot keep a Claude task active. Task timing starts at `UserPromptSubmit`
 and survives `PreCompact` followed by `SessionStart source: compact`.
+The host id names the state file and `sessionId`; CLI rotation updates only
+`cliSessionId`. Hooks verify this CLI id against desktop metadata on every
+event, rejecting nested processes with inherited desktop environment variables.
+Legacy CLI-named files are merged by host and latest `ts`, with unread and
+completion-consumption keys migrated before old files are removed. Cleanup does
+not manufacture completion events; a new running turn still clears unread.
 
 Both observed Claude user-interruption messages are recognized from the
 transcript, including when no Stop hook arrives. Normal completion is recorded
@@ -122,7 +128,8 @@ and prompt, including while sounds are muted.
 Desktop titles and archive flags are read from
 `~/Library/Application Support/Claude/claude-code-sessions/<account>/<org>/local_<uuid>.json`,
 matched first by `hostSessionId`, with `cliSessionId` as fallback. Deleted UUID
-markers remove their state and pending completion presentation. Missing metadata
+markers remove their state and unread record; an already displayed banner keeps
+its remaining eight-second lifetime. Missing metadata
 has a ten-minute observation grace period before resting sessions can be hidden;
 unreadable directories do not establish absence. Reads occur during metadata refresh, normally at the
 five-second maintenance interval and on menu opening or hook changes. This

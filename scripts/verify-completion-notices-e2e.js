@@ -27,6 +27,12 @@ const now = Date.now() / 1000;
 const states = {};
 for (const id of ids) {
   const claude = ["claude", "failed", "cleanup"].includes(id);
+  const host = "local_11111111-1111-4111-8111-111111111111";
+  if (claude) {
+    const metadata = path.join(home, "Library/Application Support/Claude/claude-code-sessions/account/org", host + ".json");
+    fs.mkdirSync(path.dirname(metadata), { recursive: true });
+    fs.writeFileSync(metadata, JSON.stringify({ sessionId: host, cliSessionId: id }));
+  }
   const transcript = path.join(dir, id + ".jsonl");
   const payload = { session_id: id, turn_id: "turn-1", prompt_id: "turn-1", transcript_path: transcript,
     session_title: id + " a very long title 这是一个需要截断的完成会话名称", entrypoint: id === "cli" ? "cli" : "codex-desktop" };
@@ -41,7 +47,7 @@ for (const id of ids) {
   if (!claude) fs.appendFileSync(transcript, JSON.stringify({ timestamp: new Date((now + 0.1) * 1000).toISOString(), type: "event_msg",
     payload: { type: id === "interrupted" ? "turn_aborted" : "task_complete", turn_id: "turn-1", completed_at: now + 0.1 } }) + "\n");
   hook(id === "failed" ? "StopFailure" : id === "cleanup" ? "SessionEnd" : "Stop");
-  states[id] = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", (claude ? "claude-" : "") + id + ".json")));
+  states[id] = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", claude ? "claude-" + host + ".json" : id + ".json")));
 }
 fs.writeFileSync(path.join(dir, "states.json"), JSON.stringify(states));
 const db = path.join(home, ".codex", "state_5.sqlite");

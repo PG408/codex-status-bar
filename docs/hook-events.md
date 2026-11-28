@@ -7,7 +7,7 @@ New hook writes go to one file per session. Codex uses:
 ~/.agent-status-bar/state.d/<session_id>.json
 ```
 
-Claude desktop Code sessions use `state.d/claude-<session_id>.json`. Both
+Claude desktop Code sessions use `state.d/claude-local_<uuid>.json`. Both
 providers share the writers, state aggregation, and lead-session selection.
 
 The Swift app reads `state.d/` and selects one lead session for the menu bar. During migration it can read the old `~/.agent-status-bar/state.json` as a fallback only when `state.d/` is empty. New project scripts should not write the legacy file.
@@ -27,7 +27,8 @@ subagent activity inside one session before deriving those fields.
 | `tool` | Raw tool name when available. |
 | `threadName` | Codex: latest matching `thread_name` from the session index, or `Side Chat` / `Unknown`. Claude: payload `session_title`, preserving the previous title when absent; Swift overlays current desktop metadata. |
 | `project` | Basename of `cwd`, `working_directory`, or `current_working_directory`. |
-| `sessionId` | Sanitized `session_id` or `sessionId`; Claude filenames additionally have a `claude-` prefix. |
+| `sessionId` | Codex uses sanitized `session_id` or `sessionId`; Claude uses its desktop host `local_<uuid>`. Claude filenames add a `claude-` prefix. |
+| `cliSessionId` | Claude's underlying hook `session_id`; may change while the host identity stays fixed. |
 | `turnId` | Sanitized `turn_id` or `turnId` for stale event protection. Claude maps `prompt_id` to this field. |
 | `pid` | Hook parent process id. |
 | `entrypoint` | Normalized surface tag such as `cli`, `codex-desktop`, `manual`, `dev`, or `unknown`. |
@@ -94,8 +95,12 @@ The same two writers accept `--provider claude`. The pure adapter in
 [Claude Code Desktop Hook Probe](claude-code-hook-probe.md).
 
 The writer accepts an event only when `CLAUDE_CODE_ENTRYPOINT=claude-desktop`
-and `CLAUDE_CODE_HOST_SESSION_ID=local_<uuid>` are present. Terminal CLI and SDK
-hooks exit without writing or launching the app. Claude does not use the Codex
+and `CLAUDE_CODE_HOST_SESSION_ID=local_<uuid>` are present, and the input
+`session_id` matches the host metadata's `cliSessionId`. Environment inheritance
+alone is insufficient: nested CLI processes are ignored without touching the
+parent's state file. Metadata is reread on every event, so a temporarily missing
+or outdated CLI id can recover on later hooks. Terminal CLI and SDK hooks exit
+without writing or launching the app. Claude does not use the Codex
 session index or Codex transcript task records.
 
 | Claude event | Shared writer behavior |

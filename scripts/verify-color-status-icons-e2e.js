@@ -19,11 +19,17 @@ function run(command, args, options = {}) {
 }
 const states = {};
 for (const provider of ["codex", "claude"]) {
+  const host = "local_11111111-1111-4111-8111-111111111111";
+  if (provider === "claude") {
+    const metadata = path.join(home, "Library/Application Support/Claude/claude-code-sessions/account/org", host + ".json");
+    fs.mkdirSync(path.dirname(metadata), { recursive: true });
+    fs.writeFileSync(metadata, JSON.stringify({ sessionId: host, cliSessionId: provider }));
+  }
   run(process.execPath, ["scripts/agent-status-writer.js", "UserPromptSubmit", ...(provider === "claude" ? ["--provider", "claude"] : [])], {
     env: { ...env, CLAUDE_CODE_ENTRYPOINT: "claude-desktop", CLAUDE_CODE_HOST_SESSION_ID: "local_11111111-1111-4111-8111-111111111111" },
     input: JSON.stringify({ session_id: provider, entrypoint: "codex-desktop", transcript_path: path.join(dir, provider + ".jsonl") }),
   });
-  states[provider] = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", (provider === "claude" ? "claude-" : "") + provider + ".json")));
+  states[provider] = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", provider === "claude" ? "claude-" + host + ".json" : provider + ".json")));
 }
 fs.writeFileSync(path.join(dir, "states.json"), JSON.stringify(states));
 const main = fs.readFileSync(path.join(root, "Sources/main.swift"), "utf8");

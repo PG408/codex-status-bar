@@ -63,6 +63,16 @@ function runWriter(step, stateDir, sessionIndexPath, fixture) {
     ...fixture.env, ...step.env,
   };
   for (const key of Object.keys(environment)) if (environment[key] === null) delete environment[key];
+  if (provider === "claude" && /^local_[0-9a-f-]{36}$/i.test(environment.CLAUDE_CODE_HOST_SESSION_ID || "")) {
+    const metadata = path.join(stateDir, "Library/Application Support/Claude/claude-code-sessions/account/org",
+      environment.CLAUDE_CODE_HOST_SESSION_ID.toLowerCase() + ".json");
+    if (!fs.existsSync(metadata) || step.desktopCliSessionId !== undefined) {
+      const first = fixture.steps.find(item => (item.provider || fixture.provider || requestedProvider) === "claude");
+      fs.mkdirSync(path.dirname(metadata), { recursive: true });
+      fs.writeFileSync(metadata, JSON.stringify({ sessionId: environment.CLAUDE_CODE_HOST_SESSION_ID,
+        cliSessionId: step.desktopCliSessionId ?? fixture.desktopCliSessionId ?? first?.payload?.session_id }));
+    }
+  }
   const result = cp.spawnSync(process.execPath, [writerFor(step), event, "--provider", provider], {
     input: JSON.stringify(payload),
     encoding: "utf8",

@@ -8,7 +8,8 @@ const { hasSessionIndexEntry, latestThreadName } = require("./lib/session-index"
 const { resolveSessionSurface } = require("./lib/session-surface");
 const { shouldSuppressSession } = require("./lib/session-visibility");
 const { readTaskRecord, readClaudeInterruption } = require("./lib/task-record");
-const { adaptClaudeHook, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
+const { adaptClaudeHook, claudeSessionId, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
+const { readClaudeDesktopSession } = require("./lib/claude-session-metadata");
 
 const event = process.argv[2] || "unknown";
 const provider = providerFromArgs();
@@ -44,7 +45,7 @@ function writeJsonAtomic(filePath, object) {
 }
 
 function sessionIdFor(payload) {
-  return safeId(payload.session_id || payload.sessionId);
+  return safeId(provider === "claude" ? claudeSessionId(payload, process.env) : payload.session_id || payload.sessionId);
 }
 
 function statePathFor(sessionId) {
@@ -70,18 +71,30 @@ function run() {
     payload = {};
   }
 
+  if (provider === "claude") {
+    const adapted = adaptClaudeHook(event, payload, process.env, readPrevious(sessionIdFor(payload)),
+      readClaudeDesktopSession(process.env.CLAUDE_CODE_HOST_SESSION_ID));
+    if (!adapted) process.exit(0);
+    const { writeStateForEvent, withClaudeSessionLock } = require("./agent-status-writer");
+    if (adapted.event === "PostCompact") {
+      if (writeStateForEvent(payload, { event })) ensureStatusBarRunning({ scriptDir: __dirname, appPath });
+    } else {
+      withClaudeSessionLock(sessionIdFor(payload), () => writeLifecycleState(payload));
+    }
+  } else {
+    writeLifecycleState(payload);
+  }
+}
+
+function writeLifecycleState(payload) {
   const sessionId = sessionIdFor(payload);
   const statePath = statePathFor(sessionId);
   const prev = readPrevious(sessionId);
   if (!["codex", "claude"].includes(provider)) process.exit(0);
   if (provider === "claude") {
-    const adapted = adaptClaudeHook(event, payload, process.env, prev);
+    const adapted = adaptClaudeHook(event, payload, process.env, prev,
+      readClaudeDesktopSession(process.env.CLAUDE_CODE_HOST_SESSION_ID));
     if (!adapted) process.exit(0);
-    if (adapted.event === "PostCompact") {
-      const { writeStateForEvent } = require("./agent-status-writer");
-      if (writeStateForEvent(payload, { event })) ensureStatusBarRunning({ scriptDir: __dirname, appPath });
-      process.exit(0);
-    }
     payload = adapted.payload;
   }
   const transcriptPath = typeof payload.transcript_path === "string"
