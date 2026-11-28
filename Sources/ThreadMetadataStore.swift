@@ -25,6 +25,24 @@ final class ThreadMetadataStore {
         self.sqlitePath = sqlitePath
     }
 
+    func containsThread(_ id: String) -> Bool {
+        guard !id.isEmpty else { return false }
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(sqlitePath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
+              let db else {
+            if db != nil { sqlite3_close(db) }
+            return false
+        }
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "select 1 from threads where id = ? limit 1", -1, &statement, nil) == SQLITE_OK,
+              let statement else { return false }
+        defer { sqlite3_finalize(statement) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_text(statement, 1, id, -1, transient)
+        return sqlite3_step(statement) == SQLITE_ROW
+    }
+
     func metadata(for ids: [String]) -> [String: ThreadMetadata] {
         let cleanIds = Array(Set(ids.filter { !$0.isEmpty })).sorted()
         let idsKey = cleanIds.joined(separator: "\u{1f}")

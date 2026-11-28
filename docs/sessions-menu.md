@@ -33,6 +33,7 @@ The Sessions section groups rows by `project`. A missing project is shown under 
 Each session row is a custom AppKit view with:
 
 - thread name from the latest matching `thread_name` in `~/.codex/session_index.jsonl`, truncated before it can overlap the timer or badge
+- permanently deleted ChatGPT threads are removed when their deletion marker appears in `~/.codex/.codex-global-state.json`
 - `Side Chat` when the session is a Codex Side Chat detected from local Codex Global State prompt history
 - elapsed timer for `thinking`, `tool`, and `compacting`; `needs_input` has no timer
 - `CLI` or `APP` badge when the surface is known; the badge uses the active color for running sessions and a muted color for resting sessions
@@ -93,16 +94,21 @@ file. A later hook event updates the retained session and makes it visible again
 
 ## Click Focus
 
-Clicking a session row attempts to focus the corresponding surface:
+Clicking any session row looks up its session ID in the local Codex thread
+database, regardless of its CLI or APP source. A matching thread opens through
+`codex://threads/<sessionId>` in the App. Legacy state files can use their
+filename ID when `sessionId` is empty.
 
-- Desktop rows open or focus `Codex.app` through bundle id `com.openai.codex`.
-- Desktop rows with a URL focus target first open `codex://threads/<sessionId>` so active Codex Desktop threads can be focused directly.
-- CLI rows map `TERM_PROGRAM` / `termProgram` to a terminal or editor app such as Terminal, iTerm, Warp, Ghostty, or Visual Studio Code.
-- New state files prefer `focusTarget`; old state files fall back to `entrypoint`, `termProgram`, and Codex Desktop process detection.
+The lookup runs at click time, so a newly indexed or removed session is handled
+without reopening the menu. A missing, invalid, permanently deleted, or
+unreadable session produces no action. Clicking does not fall back to a terminal,
+editor, or generic App activation. Indexed archived threads use the same link;
+the App controls how archived threads are presented.
 
-The Desktop thread deeplink is best-effort. Active threads should open directly;
-archived or missing threads may only bring Codex forward or show Codex's own
-error. Exact terminal tab/window focus is not implemented because it requires a
-separate terminal-specific focus target and Automation support.
+Source badges continue to use the hook surface metadata documented in
+`docs/hook-events.md`. The stored `focusTarget` does not control row clicks.
 
-Surface detection is produced by the shared hook resolver documented in `docs/hook-events.md`. Unknown rows remain visible, but click focus is intentionally a no-op when no reliable target is known.
+Run `node scripts/verify-session-opening-e2e.js` to replay actual hook-written
+states through the production click handler and SQLite lookup. The test records
+open requests instead of activating apps; reports are saved under
+`.tmp/session-opening-e2e/`.

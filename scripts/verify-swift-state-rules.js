@@ -118,6 +118,17 @@ struct VerifyStateRules {
             "{bad json",
         ].joined(separator: "\\n"))
         assertBool(indexedIds == Set(["indexed", "second"]), true, "session index parser returns valid unique ids")
+        let deletedState = #"{"electron-persisted-atom-state":{"codex-writing-block-deleted-thread-v1:deleted":true,"codex-writing-block-deleted-thread-v1:restored":false,"other":true}}"#.data(using: .utf8)!
+        assertBool(
+            SessionVisibilityRules.deletedSessionIds(from: deletedState) == Set(["deleted"]),
+            true,
+            "global state parser returns only permanently deleted session ids"
+        )
+        assertBool(
+            SessionVisibilityRules.deletedSessionIds(from: Data("{bad json".utf8)) == nil,
+            true,
+            "malformed global state does not replace the cached deletion set"
+        )
         assertBool(SessionStateRules.shouldRestoreMainPresentation(
             activity: "subagent",
             activeSubagentKey: "guardian-child",

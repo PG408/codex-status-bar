@@ -1,6 +1,8 @@
 import Foundation
 
 enum SessionVisibilityRules {
+    private static let deletedThreadKeyPrefix = "codex-writing-block-deleted-thread-v1:"
+
     static func shouldSuppress(transcript: String, isInSessionIndex: Bool) -> Bool {
         transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isInSessionIndex
     }
@@ -19,5 +21,22 @@ enum SessionVisibilityRules {
             }
         }
         return ids
+    }
+
+    static func deletedSessionIds(from data: Data) -> Set<String>? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let persistedState = object["electron-persisted-atom-state"] as? [String: Any] else {
+            return nil
+        }
+
+        return Set(persistedState.compactMap { key, value in
+            guard key.hasPrefix(deletedThreadKeyPrefix),
+                  value as? Bool == true else {
+                return nil
+            }
+            let id = String(key.dropFirst(deletedThreadKeyPrefix.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return id.isEmpty ? nil : id
+        })
     }
 }

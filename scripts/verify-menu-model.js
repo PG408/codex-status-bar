@@ -20,6 +20,10 @@ const visualStatusDocs = fs.readFileSync("docs/visual-status.md", "utf8");
 const buildBundleIdentifier = buildScript.match(
   /<key>CFBundleIdentifier<\/key><string>([^<]+)<\/string>/,
 )?.[1] ?? "";
+const sessionClick = swift.slice(
+  swift.indexOf("    func openSession(_ session: Session)"),
+  swift.indexOf("    func focusTarget(for session:", swift.indexOf("    func openSession(_ session: Session)")),
+);
 
 const checks = [
   ["Swift defines SessionRowView", swift.includes("final class SessionRowView")],
@@ -43,9 +47,10 @@ const checks = [
   ["Swift reads Codex thread metadata overlay", swift.includes("ThreadMetadataStore") && swift.includes("refreshThreadMetadata")],
   ["Swift derives persistent V2 subagent state from SQLite and transcript", swift.includes("subagentThreads(for:") && swift.includes("TranscriptTurnStore") && swift.includes("refreshV2SubagentStates") && swift.includes('normalizedStatusLabel("Subagent running")')],
   ["Swift hides archived threads from lead and menu", swift.includes("func isDisplayableSession") && swift.includes("!isArchivedThread(session)")],
+  ["Swift removes permanently deleted threads from state, lead, menu, and sounds", swift.includes("DeletedThreadStore") && swift.includes("removeDeletedSessions") && swift.includes("!isDeletedThread(session)") && swift.includes("!isDeletedThread($0.value)")],
   ["Swift hides commit-message sessions from lead and menu", swift.includes("func isDisplayableSession") && swift.includes('session.sessionKind != "commit-message"') && swift.split("filter { isDisplayableSession($0) }").length === 3],
   ["Swift hides unpersisted sessions from lead and menu", swift.includes("func isSuppressedSession") && swift.includes("!isSuppressedSession(session)")],
-  ["Swift excludes unpersisted sessions from completion sounds", swift.includes("func notificationSnapshots") && swift.includes("sessions.filter { !isSuppressedSession($0.value) }")],
+  ["Swift excludes unpersisted sessions from completion sounds", swift.includes("func notificationSnapshots") && swift.includes("!isSuppressedSession($0.value)")],
   ["Swift reads session index independently from SQLite metadata", swift.includes("SessionIndexStore(path: sessionIndexPath)") && swift.includes("indexedSessionIds")],
   ["Swift settles archived active sessions to done", swift.includes("applyArchivedThreadOverlay") && swift.includes("markArchivedSessionDone")],
   ["Swift supports Hide Idle Sessions", swift.includes("Hide Idle Sessions") && swift.includes("hideIdleAfter")],
@@ -55,7 +60,8 @@ const checks = [
   ["Swift does not treat transient ChatGPT view activity as Side Chat closure", !swift.includes("ChatGPTActivityLogMonitor") && !swift.includes("isClosedSideChatSession") && !swift.includes("thread_stream_view_activity_changed")],
   ["Swift hides resting Side Chat rows after five minutes without deleting state", swift.includes("sideChatRestingMenuHideAfter") && swift.includes("5 * 60") && swift.includes("isHiddenSideChatMenuSession") && swift.includes('== "Side Chat"')],
   ["Swift supports session click focus", swift.includes("openSession(") && swift.includes("openCodex")],
-  ["Swift supports URL focus target fallback", swift.includes('case "url"') && swift.includes("openURLTarget") && swift.includes("openFallbackTarget")],
+  ["Session clicks open indexed IDs in the App regardless of source", sessionClick.includes("threadMetadataStore.containsThread(threadId)") && sessionClick.includes("codex://threads/") && sessionClick.includes("NSWorkspace.shared.open(url)")],
+  ["Session clicks do not use terminal or stored target fallbacks", !/focusTarget\(|openFallbackTarget\(|openApplication\(/.test(sessionClick) && sessionClick.includes("isDeletedThread(session)") && sessionClick.includes("else { return }")],
   ["Swift derives Codex thread deeplink target", swift.includes("codex://threads/") && swift.includes("desktopThreadTarget")],
   ["Swift parses focus target", swift.includes("struct FocusTarget") && swift.includes("focusTarget")],
   ["Swift supports process fallback focus", swift.includes("isCodexDesktopProcess")],

@@ -282,6 +282,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     let defaultLegacyStatePath = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/statusbar/state.json")
     let defaultThreadMetadataPath = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/state_5.sqlite")
     let defaultSessionIndexPath = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/session_index.jsonl")
+    let defaultGlobalStatePath = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/.codex-global-state.json")
     let pollInterval: TimeInterval = 0.4
     let maintenanceInterval: TimeInterval = 5
     let autoExitDelay: TimeInterval = 20
@@ -309,6 +310,10 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     var sessionIndexPath: String {
         ProcessInfo.processInfo.environment["CODEX_SESSION_INDEX_PATH"] ?? defaultSessionIndexPath
+    }
+
+    var globalStatePath: String {
+        ProcessInfo.processInfo.environment["CODEX_GLOBAL_STATE_PATH"] ?? defaultGlobalStatePath
     }
 
     var pollTimer: Timer?
@@ -418,6 +423,8 @@ final class StatusController: NSObject, NSMenuDelegate {
     var v2SubagentPresentedSessionIds: Set<String> = []
     lazy var sessionIndexStore = SessionIndexStore(path: sessionIndexPath)
     var indexedSessionIds: Set<String> = []
+    lazy var deletedThreadStore = DeletedThreadStore(path: globalStatePath)
+    var deletedSessionIds: Set<String> = []
     var fileMTimes: [String: Date] = [:]
     var legacyMTime: Date = .distantPast
     var codexDesktopProcessCache = TimedBooleanCache()
@@ -903,13 +910,14 @@ final class StatusController: NSObject, NSMenuDelegate {
     @discardableResult
     func reloadSessions() -> Bool {
         let sessionIndexChanged = refreshSessionIndex()
+        let deletedThreadsChanged = refreshDeletedThreads()
         let files = stateFileNames()
         if files.isEmpty {
             let changed = loadLegacyStateIfNeeded()
             let hadMetadata = !threadMetadata.isEmpty
             threadMetadata.removeAll()
             playCompletionSoundIfNeeded()
-            return changed || hadMetadata || sessionIndexChanged
+            return changed || hadMetadata || sessionIndexChanged || deletedThreadsChanged
         }
 
         var changed = false
@@ -944,11 +952,13 @@ final class StatusController: NSObject, NSMenuDelegate {
             changed = true
         }
         playCompletionSoundIfNeeded()
-        return changed || sessionIndexChanged
+        return changed || sessionIndexChanged || deletedThreadsChanged
     }
 
     func notificationSnapshots() -> [String: SessionNotificationSnapshot] {
-        Dictionary(uniqueKeysWithValues: sessions.filter { !isSuppressedSession($0.value) }.map { sessionId, session in
+        Dictionary(uniqueKeysWithValues: sessions.filter {
+            !isDeletedThread($0.value) && !isSuppressedSession($0.value)
+        }.map { sessionId, session in
             (sessionId, SessionNotificationSnapshot(
                 state: session.mainState.rawValue,
                 timestamp: session.ts,
@@ -981,6 +991,24 @@ final class StatusController: NSObject, NSMenuDelegate {
         let ids = sessions.values.map { $0.sessionId.isEmpty ? $0.id : $0.sessionId }
         threadMetadata = threadMetadataStore.metadata(for: ids)
         refreshV2SubagentStates()
+    }
+
+    @discardableResult
+    func refreshDeletedThreads() -> Bool {
+        let currentIds = deletedThreadStore.sessionIds()
+        guard currentIds != deletedSessionIds else { return false }
+        deletedSessionIds = currentIds
+        removeDeletedSessions()
+        return true
+    }
+
+    func removeDeletedSessions() {
+        for session in sessions.values where isDeletedThread(session) {
+            removeDeadSession(session.id)
+        }
+        for id in deletedSessionIds where FileManager.default.fileExists(atPath: statePathForSession(id)) {
+            removeDeadSession(id)
+        }
     }
 
     func refreshV2SubagentStates() {
@@ -1017,6 +1045,11 @@ final class StatusController: NSObject, NSMenuDelegate {
     func isArchivedThread(_ session: Session) -> Bool {
         let id = session.sessionId.isEmpty ? session.id : session.sessionId
         return threadMetadata[id]?.archived == true
+    }
+
+    func isDeletedThread(_ session: Session) -> Bool {
+        let id = session.sessionId.isEmpty ? session.id : session.sessionId
+        return deletedSessionIds.contains(id)
     }
 
     func isActiveState(_ state: State) -> Bool {
@@ -1255,7 +1288,8 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func isDisplayableSession(_ session: Session) -> Bool {
-        !isArchivedThread(session) &&
+        !isDeletedThread(session) &&
+            !isArchivedThread(session) &&
             session.sessionKind != "commit-message" &&
             !isSuppressedSession(session)
     }
@@ -1404,17 +1438,12 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func openSession(_ session: Session) {
-        let target = focusTarget(for: session)
-        switch target.kind {
-        case "url":
-            openURLTarget(target)
-        case "bundle":
-            openCodex(bundleId: target.bundleId)
-        case "app":
-            openApplication(named: target.appName)
-        default:
-            break
-        }
+        let threadId = session.sessionId.isEmpty ? session.id : session.sessionId
+        guard !isDeletedThread(session),
+              UUID(uuidString: threadId) != nil,
+              threadMetadataStore.containsThread(threadId),
+              let url = URL(string: "codex://threads/\(threadId)") else { return }
+        NSWorkspace.shared.open(url)
     }
 
     func focusTarget(for session: Session) -> Session.FocusTarget {
