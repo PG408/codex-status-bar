@@ -5,6 +5,7 @@ struct MenuSessionSnapshot {
     let project: String
     let state: String
     var unread = false
+    var directory = ""
 }
 
 struct MenuSessionSection: Equatable {
@@ -21,6 +22,24 @@ struct SessionRowStatus: Equatable {
 enum SessionMenuRules {
     static func needsYou(_ state: String) -> Bool { ["permission", "needs_input"].contains(state) }
 
+    static func normalizedDirectory(_ value: String) -> String? {
+        let path = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard path.hasPrefix("/") else { return nil }
+        var components: [Substring] = []
+        for component in path.split(separator: "/") {
+            if component == "." { continue }
+            if component == ".." { if !components.isEmpty { components.removeLast() } }
+            else { components.append(component) }
+        }
+        return "/" + components.joined(separator: "/")
+    }
+
+    static func projectDirectory(provider: String, claudeCwd: String = "", claudeOriginCwd: String = "",
+                                 codexCwd: String = "") -> String {
+        let candidates = provider == "claude" ? [claudeCwd, claudeOriginCwd] : [codexCwd]
+        return candidates.compactMap { normalizedDirectory($0) }.first ?? ""
+    }
+
     static func summary(_ sessions: [MenuSessionSnapshot]) -> String {
         let attention = sessions.filter { needsYou($0.state) }.count
         let running = sessions.filter { ["thinking", "tool", "compacting"].contains($0.state) }.count
@@ -35,15 +54,28 @@ enum SessionMenuRules {
         var result: [MenuSessionSection] = []
         let attention = sessions.filter { needsYou($0.state) }.map(\.id)
         if !attention.isEmpty { result.append(MenuSessionSection(title: "Needs You", ids: attention)) }
+        let grouped = sessions.filter { !needsYou($0.state) }
+        let directories = Set(grouped.compactMap { normalizedDirectory($0.directory) })
         var order: [String] = []
         var projects: [String: [String]] = [:]
-        for session in sessions where !needsYou(session.state) {
+        var titles: [String: String] = [:]
+        for session in grouped {
             let trimmed = session.project.trimmingCharacters(in: .whitespacesAndNewlines)
-            let project = trimmed.isEmpty ? "Other" : trimmed
-            if projects[project] == nil { order.append(project) }
-            projects[project, default: []].append(session.id)
+            let key: String
+            let title: String
+            if let directory = normalizedDirectory(session.directory) {
+                let outer = directories.filter { directory == $0 || directory.hasPrefix($0 == "/" ? "/" : $0 + "/") }
+                    .min { $0.count < $1.count } ?? directory
+                key = "path:" + outer
+                title = (outer as NSString).lastPathComponent
+            } else {
+                title = trimmed.isEmpty ? "Other" : trimmed
+                key = "name:" + title
+            }
+            if projects[key] == nil { order.append(key); titles[key] = title }
+            projects[key, default: []].append(session.id)
         }
-        result += order.map { MenuSessionSection(title: $0, ids: projects[$0] ?? []) }
+        result += order.map { MenuSessionSection(title: titles[$0]!, ids: projects[$0] ?? []) }
         return result
     }
 

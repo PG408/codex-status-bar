@@ -125,6 +125,7 @@ ${block("    struct Session {")}
     let defaultThreadName = "Unknown"
     let hideIdleAfter: Double = 3600
     var claudeThreadMetadata: [String: ClaudeSessionMetadata] = [:]
+    var threadMetadata: [String: ThreadMetadata] = [:]
     var v2SubagentPresentedSessionIds: Set<String> = []
     func refreshEffectiveSessionStates(codexRunning: Bool) {}
     var indexedSessionIds: Set<String> = []
@@ -330,7 +331,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
   fs.writeFileSync(sourcePath, source);
   const sources = ["RuntimeEnvironment", "PreferenceMigrationRules", "PreferenceMigrator", "StateMigrationStore",
     "SessionStateRules", "TranscriptStateRules", "SessionMenuRules", "MenuViews", "ApplicationIconStore",
-    "TaskTimingStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "SessionVisibilityRules", "CompletionNoticeRules", "NotificationSoundRules", "ApplicationStatusIconRenderer"];
+    "TaskTimingStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "SessionVisibilityRules", "CompletionNoticeRules", "NotificationSoundRules", "ApplicationStatusIconRenderer"];
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), sourcePath,
     "-o", path.join(dir, "native-replay"), "-framework", "Cocoa"]);
   const native = cp.spawnSync(path.join(dir, "native-replay"), [], { env, encoding: "utf8", timeout: 60000 });

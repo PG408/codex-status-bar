@@ -5,6 +5,7 @@ struct ThreadMetadata {
     let id: String
     let archived: Bool
     let archivedAt: Double
+    var cwd = ""
 }
 
 struct SubagentThreadMetadata: Equatable {
@@ -149,12 +150,17 @@ final class ThreadMetadataStore {
         defer { sqlite3_close(db) }
 
         let placeholders = Array(repeating: "?", count: ids.count).joined(separator: ",")
-        let sql = "select id, archived, archived_at from threads where id in (\(placeholders))"
+        let sql = "select id, archived, archived_at, cwd from threads where id in (\(placeholders))"
         var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK,
-              let statement else {
-            return [:]
+        let hasCwd = sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK
+        if !hasCwd {
+            // 旧 schema 缺少 cwd 时仍保留归档信息。
+            sqlite3_finalize(statement)
+            statement = nil
+            let legacySQL = "select id, archived, archived_at from threads where id in (\(placeholders))"
+            guard sqlite3_prepare_v2(db, legacySQL, -1, &statement, nil) == SQLITE_OK else { return [:] }
         }
+        guard let statement else { return [:] }
         defer { sqlite3_finalize(statement) }
 
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
@@ -168,7 +174,8 @@ final class ThreadMetadataStore {
             let id = String(cString: rawId)
             let archived = sqlite3_column_int(statement, 1) != 0
             let archivedAt = sqlite3_column_type(statement, 2) == SQLITE_NULL ? 0 : sqlite3_column_double(statement, 2)
-            result[id] = ThreadMetadata(id: id, archived: archived, archivedAt: archivedAt)
+            let cwd = hasCwd ? sqlite3_column_text(statement, 3).map { String(cString: $0) } ?? "" : ""
+            result[id] = ThreadMetadata(id: id, archived: archived, archivedAt: archivedAt, cwd: cwd)
         }
         return result
     }

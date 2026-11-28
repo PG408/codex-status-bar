@@ -401,8 +401,15 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func menuSnapshots(_ visible: [Session]) -> [MenuSessionSnapshot] {
-        visible.map { MenuSessionSnapshot(id: $0.id, project: $0.project, state: $0.effectiveState.rawValue,
-                                         unread: completionNotices.unread[$0.id] != nil) }
+        visible.map { session in
+            let claude = claudeThreadMetadata[session.id]
+            let codexId = session.sessionId.isEmpty ? session.id : session.sessionId
+            let directory = SessionMenuRules.projectDirectory(provider: session.provider,
+                claudeCwd: claude?.cwd ?? "", claudeOriginCwd: claude?.originCwd ?? "",
+                codexCwd: threadMetadata[codexId]?.cwd ?? "")
+            return MenuSessionSnapshot(id: session.id, project: session.project, state: session.effectiveState.rawValue,
+                unread: completionNotices.unread[session.id] != nil, directory: directory)
+        }
     }
 
     func addSessionsSection(to menu: NSMenu) {

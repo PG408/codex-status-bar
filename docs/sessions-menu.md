@@ -26,9 +26,28 @@ The menu keeps the session list prominent and groups secondary choices into nati
 - `Diagnostics`: reveals the state directory or resets status.
 - `About Agent Status Bar...`: opens the standard macOS About panel with version information.
 
+### Project Directories
+
+Project groups use the session's fixed directory: Claude desktop metadata `cwd`,
+then `originCwd`; Codex's read-only `threads.cwd` from `~/.codex/state_5.sqlite`.
+If neither supplies a usable absolute path, the existing hook `project` label
+(or `Other`) remains the fallback. Changing the hook's live cwd does not change
+a group when a fixed directory is available.
+
+Among visible sessions participating in project groups, descendant directories
+merge into the outermost visible directory. Matching respects path components:
+`/a/b/c` is inside `/a/b`, while `/a/bc` is not. Group titles use the outer
+directory's basename. Hidden outer sessions and sessions shown only in
+`Needs You` do not create project groups or absorb children. Independent paths
+with the same basename remain independent groups. This affects display grouping
+only; session identities, lead selection and unread records are unchanged.
+`node scripts/verify-project-grouping-e2e.js` replays writers, temporary desktop
+metadata, read-only SQLite lookups and production menu snapshot/grouping rules;
+reports are saved under `.tmp/project-grouping-e2e/`.
+
 ## Session Rows
 
-The Sessions section groups rows by `project`. A missing project is shown under `Other`. Each group header is a small secondary label aligned with the session title column and shows the number of visible sessions in that group.
+The Sessions section groups rows by the directory rules above, falling back to `project` or `Other`. Each group header is a small secondary label aligned with the session title column and shows the number of visible sessions in that group.
 
 Each session row is a custom AppKit view with:
 

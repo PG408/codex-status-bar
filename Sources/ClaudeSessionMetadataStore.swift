@@ -7,6 +7,8 @@ struct ClaudeSessionMetadata: Equatable {
     let isArchived: Bool
     let lastActivityAt: Double
     var lastFocusedAt: Double = 0
+    var cwd = ""
+    var originCwd = ""
 
     // 桌面内部格式可能变化：缺少身份字段时跳过；可选展示字段分别回退。
     static func parse(_ data: Data) -> ClaudeSessionMetadata? {
@@ -21,7 +23,9 @@ struct ClaudeSessionMetadata: Equatable {
             title: object["title"] as? String ?? "",
             isArchived: object["isArchived"] as? Bool ?? false,
             lastActivityAt: (object["lastActivityAt"] as? NSNumber)?.doubleValue ?? 0,
-            lastFocusedAt: (object["lastFocusedAt"] as? NSNumber).map { $0.doubleValue.isFinite && $0.doubleValue > 0 ? $0.doubleValue : 0 } ?? 0
+            lastFocusedAt: (object["lastFocusedAt"] as? NSNumber).map { $0.doubleValue.isFinite && $0.doubleValue > 0 ? $0.doubleValue : 0 } ?? 0,
+            cwd: object["cwd"] as? String ?? "",
+            originCwd: object["originCwd"] as? String ?? ""
         )
     }
 
