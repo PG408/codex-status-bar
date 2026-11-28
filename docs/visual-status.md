@@ -59,9 +59,14 @@ session priority or retention rules.
 The eight-second normal-completion banner still shows its own provider's same
 color icon and `<name>`, without a checkmark prefix, with a static green 6pt badge
 and the same transparent gap. Its color comes from the shared unread-completion
-mapping. This temporary completion indicator
-does not create or change unread records. Attention requests preempt
-the banner. Animating an underlying running session cannot replace the banner.
+mapping. This temporary completion indicator does not create or change unread
+records. For its full eight-second lifetime it has the highest menu bar priority,
+including over same-session new turns, subagent work and permission/input
+requests. Only clicking the noticed session row or expiry ends it; read signals
+and session cleanup do not. A new completion replaces it with the latest name,
+increments `+N` and restarts eight seconds. State sounds still occur immediately.
+After expiry the current lead state, including pending permission/input, is
+rendered normally. Animating an underlying session cannot replace the banner.
 
 `Pet` icon style is intentionally separate. PET rendering follows the PET icon
 frames and does not use the Default application's dot animations. Its rendering

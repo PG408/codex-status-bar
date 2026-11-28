@@ -362,6 +362,7 @@ ${functions.map(name => block("    func " + name)).join("\n")}
         controller.sessions[session.id] = completed
         controller.completionNotices.unread[session.id] = UnreadCompletion(turnId: "prior-completion", completedAt: completed.completedAt)
         controller.completionNotices.banner = CompletionNoticeBanner(sessionId: session.id, provider: "claude", name: "Deleted", expiresAt: completed.completedAt + 8, additionalCount: 0)
+        let existingBanner = controller.completionNotices.banner
         let deletedURL = metadataURL.deletingLastPathComponent().appendingPathComponent("deleted_" + "${host}".dropFirst(6))
         try FileManager.default.moveItem(at: metadataURL, to: deletedURL)
         controller.playedSounds = []
@@ -369,8 +370,8 @@ ${functions.map(name => block("    func " + name)).join("\n")}
         check(controller.isDeletedThread(completed) && !controller.isDisplayableSession(completed), "deleted filename hides fork session by host UUID")
         check(controller.sessions[session.id] == nil && !FileManager.default.fileExists(atPath: controller.statePathForSession(session.id)),
               "deleted marker removes corresponding state file and in-memory session")
-        check(controller.playedSounds.isEmpty && controller.completionNotices.unread[session.id] == nil && controller.completionNotices.banner == nil,
-              "deletion concurrent with completion is silent and clears unread and banner")
+        check(controller.playedSounds.isEmpty && controller.completionNotices.unread[session.id] == nil && controller.completionNotices.banner == existingBanner,
+              "deletion is silent and clears unread without cutting short an existing banner")
         check(controller.completionUnreadStore.load()[session.id] == nil, "deleted unread record is removed from persistence")
         NSWorkspace.shared.opened = []; controller.openSession(completed)
         check(NSWorkspace.shared.opened.isEmpty, "stale menu click cannot reopen deleted host")

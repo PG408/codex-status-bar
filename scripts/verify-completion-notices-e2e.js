@@ -3,8 +3,8 @@ const assert = require("assert/strict");
 const cp = require("child_process");
 const fs = require("fs");
 const path = require("path");
-// 本轮视觉风险：选中时状态色丢失、深色背景圈不可见、菜单栏普通圆点受影响；
-// 完成提示仍有对号、截断或 +N 改变、静态绿点被运行动画覆盖、权限抢占失效。
+// 失败方式：新轮次清未读时误删提示，权限/输入或其他运行抢占，声音被延迟；
+// 重复观察延长 8 秒，新完成未续时/累加，点击其他行误撤提示，到期未恢复当前状态。
 // 全部存储显式指向临时目录，回放生产写入器、规则和绘制方法。
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, ".tmp", "completion-notices-e2e");
@@ -60,7 +60,8 @@ const methods = ["notificationSnapshots()", "completionTimestamp(for", "playComp
   "updateCompletionNotices(", "markCompletionRead(_", "refreshThreadMetadata()", "sessionName(for", "surfaceTag(for",
   "transcriptTerminalState(\n", "transcriptTail(ofFileAt", "applyTitle()", "applyCompletionBanner(_", "applyAccessibility(to",
   "refreshClaudeSessionMetadata(", "isDisappearedClaudeSession(_", "removeDeletedSessions()", "removeDeadSession(_", "statePathForSession(_", "isDeletedThread(_",
-  "statusTitleLayout(label:", "statusTitleFont()", "statusTitleAttributes()", "measuredTextWidth(_"];
+  "statusTitleLayout(label:", "statusTitleFont()", "statusTitleAttributes()", "measuredTextWidth(_",
+  "render(state:", "playSoundIfNeeded(for"];
 const source = `
 import AppKit
 import SQLite3
@@ -102,6 +103,7 @@ ${block("    struct StatusTitleLayout {")}
     let claudeMetadataStore = ClaudeSessionMetadataStore(rootPath: ${JSON.stringify(metadata)})
     let defaultThreadName = "Unknown"
     var playNotificationSounds = false
+    var lastSoundState: State = .idle
     var sounds: [String] = []
     let statusItem = TestStatusItem()
     let applicationIcons = TestIcons()
@@ -110,6 +112,7 @@ ${block("    struct StatusTitleLayout {")}
     var activeProvider = "codex"
     var defaultIconTone: SessionRowStatus.Tone { .none }
     var activeLabel = ""
+    var activeStartedAt: Double = 0
     var activeIconWarning = false
     var frameIndex = 0
     var iconStyle: IconStyle = .default
@@ -120,6 +123,7 @@ ${block("    struct StatusTitleLayout {")}
     let statusIconWidth: CGFloat = 18, statusIconLeftInset: CGFloat = 1, statusIconTextGap: CGFloat = 2,
         statusIconTimerGap: CGFloat = 2, statusTextTimerGap: CGFloat = 6, statusTimerSafetyPadding: CGFloat = 1, statusVerticalInset: CGFloat = 2
     func currentStatusTimer() -> String { "" }
+    func synchronizeIconAnimation() {}
     func icon(for state: State, frame: Int) -> NSImage { NSImage(size: NSSize(width: 16, height: 16)) }
     func applyIconOnlyStatus(to button: NSStatusBarButton) { normalRendered = true; statusItem.length = 24 }
     func isDisplayableSession(_ session: Session) -> Bool { true }
@@ -158,10 +162,10 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     attention.effectiveState = .permission
     c.sessions["attention"] = attention
     c.normalRendered = false; c.applyTitle()
-    check(c.normalRendered && c.statusItem.button?.toolTip == "Agent Status Bar", "production title renderer yields to permission")
+    check(!c.normalRendered && c.statusItem.button?.toolTip?.hasSuffix(" — Done") == true, "production title renderer keeps banner above permission")
     c.sessions["attention"]?.effectiveState = .needsInput
     c.normalRendered = false; c.applyTitle()
-    check(c.normalRendered, "production title renderer yields to input")
+    check(!c.normalRendered && c.statusItem.button?.toolTip?.hasSuffix(" — Done") == true, "production title renderer keeps banner above input")
     c.sessions["attention"] = nil
     c.completionNotices.banner = CompletionNoticeBanner(sessionId: "codex", provider: "codex", name: "Expired", expiresAt: 1, additionalCount: 0)
     c.normalRendered = false; c.applyTitle()
@@ -171,10 +175,8 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     c.playCompletionSoundIfNeeded()
     check(c.sounds.isEmpty && c.completionNotices == received, "same turn is consumed once even after unmuting")
     let bannerTime = received.banner!.expiresAt - 8
-    check(CompletionNoticeRules.visibleBanner(received, visibleStates: ["thinking"], now: bannerTime + 7.9) != nil, "banner survives for eight seconds")
-    check(CompletionNoticeRules.visibleBanner(received, visibleStates: ["permission"], now: bannerTime) == nil, "permission preempts banner")
-    check(CompletionNoticeRules.visibleBanner(received, visibleStates: ["needs_input"], now: bannerTime) == nil, "input preempts banner")
-    check(CompletionNoticeRules.visibleBanner(received, visibleStates: ["thinking"], now: bannerTime + 8) == nil, "expired banner restores normal rendering independent of timers")
+    check(CompletionNoticeRules.visibleBanner(received, now: bannerTime + 7.9) != nil, "banner survives for eight seconds")
+    check(CompletionNoticeRules.visibleBanner(received, now: bannerTime + 8) == nil, "expired banner restores normal rendering independent of timers")
     check(received.banner!.label.count < 30, "long Unicode completion name is truncated")
     let restarted = controller(["codex", "claude", "cli"])
     restarted.completionNotices.unread = restarted.completionUnreadStore.load()
@@ -182,6 +184,64 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     check(restarted.completionNotices.unread == received.unread && restarted.completionNotices.banner == nil, "unread survives real file reload without replaying a banner")
     restarted.markCompletionRead("cli")
     check(restarted.completionNotices.unread["cli"] == nil && restarted.completionUnreadStore.load()["cli"] == nil, "production menu click clears persisted unread")
+    let bannerId = received.banner!.sessionId
+    let otherId = bannerId == "codex" ? "claude" : "codex"
+    for (state, label): (ReplayController.State, String) in [(.thinking,"Thinking"),(.tool,"Running cmd"),(.compacting,"Compacting"),(.thinking,"Subagent")] {
+        let running = controller(["codex", "claude", "cli"])
+        running.completionNotices = received
+        running.sessions[bannerId]?.notificationTurnId = "next-turn"
+        running.sessions[bannerId]?.mainState = state
+        running.sessions[bannerId]?.effectiveState = state
+        running.updateCompletionNotices(now: bannerTime + 2)
+        running.render(state: state, label: label, startedAt: bannerTime + 2)
+        check(running.completionNotices.banner == received.banner && running.statusItem.button!.toolTip == received.banner!.name + " — Done",
+              "same-session " + label + " keeps original banner and expiry")
+        check(running.completionNotices.unread[bannerId] == nil && running.completionUnreadStore.load()[bannerId] == nil,
+              "same-session " + label + " still clears persisted unread immediately")
+    }
+    for (state, label): (ReplayController.State, String) in [(.thinking,"Thinking"),(.tool,"Running cmd"),(.compacting,"Compacting"),(.permission,"Awaiting permission"),(.needsInput,"Needs input")] {
+        let waiting = controller(["codex", "claude", "cli"])
+        waiting.completionNotices = received
+        waiting.playNotificationSounds = true; waiting.showStatusText = true
+        waiting.sessions[otherId]?.mainState = state
+        waiting.sessions[otherId]?.effectiveState = state
+        waiting.updateCompletionNotices(now: bannerTime + 7.9)
+        waiting.render(state: state, label: label, startedAt: bannerTime + 1)
+        let bannerImage = waiting.statusItem.button!.image!
+        check(waiting.completionNotices.banner == received.banner && waiting.statusItem.button!.toolTip == received.banner!.name + " — Done",
+              "other-session " + label + " cannot preempt banner before expiry")
+        check(waiting.sounds == (state == .permission ? ["Ping"] : []), label + " retains immediate existing sound behavior during banner")
+        waiting.updateCompletionNotices(now: bannerTime + 8)
+        waiting.render(state: state, label: label, startedAt: bannerTime + 1)
+        check(waiting.completionNotices.banner == nil && waiting.statusItem.button!.toolTip == "Agent Status Bar" &&
+              waiting.statusItem.button!.image !== bannerImage && waiting.activeState == state &&
+              waiting.statusItem.length == waiting.statusTitleLayout(label: label, timer: "").itemWidth,
+              "expiry restores current " + label + " rendering without another sound")
+        check(waiting.sounds == (state == .permission ? ["Ping"] : []), label + " is not replayed after banner expiry")
+    }
+    let clicked = controller(["codex", "claude", "cli"])
+    clicked.completionNotices = received
+    clicked.markCompletionRead(otherId)
+    check(clicked.completionNotices.banner == received.banner, "clicking another session does not dismiss banner")
+    clicked.markCompletionRead(bannerId)
+    check(clicked.completionNotices.banner == nil && clicked.completionNotices.unread[bannerId] == nil &&
+          clicked.statusItem.button!.toolTip == "Agent Status Bar", "clicking noticed session dismisses banner and clears unread immediately")
+    let newer = controller(["claude"])
+    newer.completionNotices = received
+    newer.sessions["claude"]?.notificationTurnId = "next-completion"
+    newer.sessions["claude"]?.completedAt = bannerTime + 7.5
+    let nextKey = NotificationSoundRules.completionKey(sessionId: "claude", turnId: "next-completion")
+    newer.updateCompletionNotices(newKeys: [nextKey], now: bannerTime + 7.9)
+    let replaced = newer.completionNotices
+    newer.applyTitle()
+    check(replaced.banner?.sessionId == "claude" && replaced.banner?.additionalCount == received.banner!.additionalCount + 1 &&
+          replaced.banner?.expiresAt == bannerTime + 7.9 + 8 && newer.statusItem.button!.toolTip == replaced.banner!.name + " — Done",
+          "new normal completion replaces banner, increments count and restarts eight seconds")
+    newer.updateCompletionNotices(now: bannerTime + 8.1)
+    check(newer.completionNotices.banner == replaced.banner, "ordinary updates neither extend expiry nor increment completion count")
+    check(CompletionNoticeRules.visibleBanner(newer.completionNotices, now: bannerTime + 8.1) != nil &&
+          CompletionNoticeRules.visibleBanner(newer.completionNotices, now: replaced.banner!.expiresAt) == nil,
+          "replacement outlives original expiry and ends exactly at renewed expiry")
     let end = received.unread["codex"]!.completedAt
     let beforeTimeout = CompletionNoticeRules.update(received, sessions: c.completionNoticeSessions(), now: end + 3599)
     let timeout = CompletionNoticeRules.update(received, sessions: c.completionNoticeSessions(), now: end + 3600)
@@ -208,7 +268,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     }
     try writeMetadata("claude", (received.unread["claude"]!.completedAt + 1) * 1000)
     c.completionNotices = received; c.refreshThreadMetadata(); c.updateCompletionNotices()
-    check(c.completionNotices.unread["claude"] == nil, "Claude focus milliseconds after completion clear unread")
+    check(c.completionNotices.unread["claude"] == nil && c.completionNotices.banner == received.banner, "Claude focus clears unread without dismissing banner")
     try writeMetadata("claude", (received.unread["claude"]!.completedAt - 1) * 1000)
     NSWorkspace.shared.frontmostApplication = FrontmostApplication(bundleIdentifier: "com.anthropic.claudefordesktop")
     let viewing = controller(["claude"]); viewing.playCompletionSoundIfNeeded()

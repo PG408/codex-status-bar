@@ -52,8 +52,8 @@ enum CompletionNoticeRules {
 
     static func removingSessions(_ ids: Set<String>, from state: CompletionNoticeState) -> CompletionNoticeState {
         var result = state
+        // 清理未读记录，不提前撤销已经显示且尚未到期的提示。
         result.unread = result.unread.filter { !ids.contains($0.key) }
-        if let banner = result.banner, ids.contains(banner.sessionId) { result.banner = nil }
         return result
     }
 
@@ -91,14 +91,12 @@ enum CompletionNoticeRules {
             } else if !session.isCLI && context.codexReadIds.contains(session.cliSessionId) { return false }
             return true
         }
-        if let banner = result.banner, let session = byId[banner.sessionId],
-           ["thinking", "tool", "compacting", "subagent"].contains(session.state) { result.banner = nil }
         return result
     }
 
-    static func visibleBanner(_ state: CompletionNoticeState, visibleStates: [String], now: Double) -> CompletionNoticeBanner? {
-        guard !visibleStates.contains(where: { SessionMenuRules.needsYou($0) }),
-              let banner = state.banner, banner.expiresAt > now else { return nil }
+    // 提示独立于未读和当前会话状态，仅点击该会话、到期或新的完成会改变它。
+    static func visibleBanner(_ state: CompletionNoticeState, now: Double) -> CompletionNoticeBanner? {
+        guard let banner = state.banner, banner.expiresAt > now else { return nil }
         return banner
     }
 }

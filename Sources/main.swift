@@ -1555,7 +1555,6 @@ final class StatusController: NSObject, NSMenuDelegate {
     func applyTitle() {
         guard let button = statusItem.button else { return }
         if let banner = CompletionNoticeRules.visibleBanner(completionNotices,
-            visibleStates: sessions.values.filter { isDisplayableSession($0) }.map { $0.effectiveState.rawValue },
             now: Date().timeIntervalSince1970) {
             applyCompletionBanner(banner, to: button)
             return

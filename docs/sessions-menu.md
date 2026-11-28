@@ -136,9 +136,15 @@ green completion dot, using the same green and geometry as unread menu rows.
 This temporary dot does not change persisted read/unread decisions. Names
 truncate at about 20 Unicode characters.
 Successive completions replace the notice with the latest one and add `+1`,
-`+2`, etc. Permission and input requests always take precedence. The normal
-lead-session display resumes when the notice expires, even if timers and
-status text are disabled. A click on the noticed row also dismisses its notice.
+`+2`, etc., and restart the eight-second lifetime. An active notice has the
+highest menu bar priority: same-session new turns, subagent work, other running
+sessions and permission/input requests cannot preempt it. Only clicking the
+noticed session row or expiry dismisses it. Read signals, unread cleanup and
+session removal do not end an already displayed notice. Notification sounds
+still follow current state transitions immediately while the notice is visible.
+After expiry the current lead session is rendered normally, with permission
+and input requests taking their usual priority, even if timers and status text
+are disabled.
 
 Normal completion marks a row unread: a green dot and bold title. A read done
 row has no dot, with `Done` still available in its tooltip. Summary `done`

@@ -48,7 +48,7 @@ const checks = [
   ["Swift derives persistent V2 subagent state from SQLite and transcript", swift.includes("subagentThreads(for:") && swift.includes("TranscriptTurnStore") && swift.includes("refreshV2SubagentStates") && swift.includes('normalizedStatusLabel("Subagent running")')],
   ["Swift hides archived threads from lead and menu", swift.includes("func isDisplayableSession") && swift.includes("!isArchivedThread(session)")],
   ["Swift removes permanently deleted threads from state, lead, menu, and sounds", swift.includes("DeletedThreadStore") && swift.includes("removeDeletedSessions") && swift.includes("!isDeletedThread(session)") && swift.includes("!isDeletedThread($0.value)")],
-  ["Swift hides commit-message sessions from lead menu and attention preemption", swift.includes("func isDisplayableSession") && swift.includes('session.sessionKind != "commit-message"') && swift.split("filter { isDisplayableSession($0) }").length === 4],
+  ["Swift hides commit-message sessions from lead and menu", swift.includes("func isDisplayableSession") && swift.includes('session.sessionKind != "commit-message"') && swift.split("filter { isDisplayableSession($0) }").length === 3],
   ["Swift hides unpersisted sessions from lead and menu", swift.includes("func isSuppressedSession") && swift.includes("!isSuppressedSession(session)")],
   ["Swift excludes unpersisted sessions from completion sounds", swift.includes("func notificationSnapshots") && swift.includes("!isSuppressedSession($0.value)")],
   ["Swift reads session index independently from SQLite metadata", swift.includes("SessionIndexStore(path: sessionIndexPath)") && swift.includes("indexedSessionIds")],
