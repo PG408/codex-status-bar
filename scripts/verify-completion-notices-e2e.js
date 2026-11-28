@@ -6,6 +6,8 @@ const path = require("path");
 // 失败方式：提示饥饿或重复排队、权限解除不续接、抢占延长到期、到期自动轮换、
 // 外部已读/归档/删除残留、跳转未清读、快捷键误开菜单或抢占失败崩溃、偏好污染真实 HOME。
 // 点击风险：跳到主会话而非最新完成、未清未读/提示、到期或右键/Option 仍被拦截。
+// 派发风险：静音后仍入未读/队列、来源跨轮残留、旧 originator 污染新 Prompt、
+// 子代理覆盖主轮来源、生命周期丢标记、Claude 环境误改 provider、权限/输入被一并屏蔽。
 // 全部存储显式指向临时目录，回放生产写入器、规则和绘制方法。
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, ".tmp", "completion-notices-e2e");
@@ -18,7 +20,8 @@ const env = { ...process.env, HOME: home, CFFIXED_USER_HOME: home,
   CODEX_SESSION_INDEX_PATH: path.join(home, ".codex", "session_index.jsonl") };
 fs.mkdirSync(path.dirname(env.CODEX_SESSION_INDEX_PATH), { recursive: true });
 const ids = ["codex", "claude", "cli", "interrupted", "failed", "cleanup"];
-fs.writeFileSync(env.CODEX_SESSION_INDEX_PATH, ids.map(id => JSON.stringify({ id })).join("\n"));
+delete env.CLAUDECODE;
+fs.writeFileSync(env.CODEX_SESSION_INDEX_PATH, [...ids, "dispatch-thread", "originator-fallback"].map(id => JSON.stringify({ id })).join("\n"));
 function run(command, args, options = {}) {
   const value = cp.spawnSync(command, args, { cwd: root, env, encoding: "utf8", timeout: 120000, ...options });
   assert.equal(value.status, 0, value.stdout + value.stderr);
@@ -50,6 +53,68 @@ for (const id of ids) {
   hook(id === "failed" ? "StopFailure" : id === "cleanup" ? "SessionEnd" : "Stop");
   states[id] = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", claude ? "claude-" + host + ".json" : id + ".json")));
 }
+// 同一个 Codex 线程先由 Claude 派发，再从桌面继续；历史 originator 故意不变。
+function dispatchReplay(id, originator) {
+  const transcript = path.join(dir, id + ".jsonl");
+  const statePath = path.join(env.AGENT_STATUSBAR_DIR, "state.d", id + ".json");
+  fs.writeFileSync(transcript, JSON.stringify({ type: "session_meta", payload: { id, originator, source: "cli" } }) + "\n");
+  return {
+    event(type, turn) {
+      fs.appendFileSync(transcript, JSON.stringify({ timestamp: new Date().toISOString(), type: "event_msg",
+        payload: { type, turn_id: turn, started_at: now - 1, completed_at: Date.now() / 1000 } }) + "\n");
+    },
+    hook(name, turn, dispatched = false, extra = {}) {
+      const hookEnv = { ...env, CLAUDE_CODE_ENTRYPOINT: "claude-desktop", CLAUDE_CODE_HOST_SESSION_ID: "local_inherited_codex_host" };
+      if (dispatched) hookEnv.CLAUDECODE = "1";
+      run(process.execPath, ["scripts/" + (["SessionStart", "SessionEnd"].includes(name) ? "agent-lifecycle-writer.js" : "agent-status-writer.js"), name], {
+        env: hookEnv, input: JSON.stringify({ session_id: id, turn_id: turn, transcript_path: transcript,
+          cwd: dir, entrypoint: "codex-desktop", ...extra }),
+      });
+    },
+    capture(name) { states[name] = JSON.parse(fs.readFileSync(statePath)); },
+  };
+}
+const dispatched = dispatchReplay("dispatch-thread", "Claude Code");
+dispatched.event("task_started", "dispatch-1");
+dispatched.hook("UserPromptSubmit", "dispatch-1", true);
+dispatched.hook("PreToolUse", "dispatch-1", true, { tool_name: "Bash", tool_use_id: "tool" });
+dispatched.capture("dispatch-running");
+dispatched.hook("PermissionRequest", "dispatch-1", true, { tool_name: "Bash", tool_use_id: "tool" });
+dispatched.capture("dispatch-permission");
+dispatched.hook("PostToolUse", "dispatch-1", true, { tool_name: "Bash", tool_use_id: "tool" });
+dispatched.hook("PreToolUse", "dispatch-1", true, { tool_name: "request_user_input", tool_use_id: "question" });
+dispatched.capture("dispatch-input");
+dispatched.hook("PostToolUse", "dispatch-1", true, { tool_name: "request_user_input", tool_use_id: "question" });
+dispatched.hook("PreCompact", "dispatch-1", true);
+dispatched.hook("SessionStart", "dispatch-1", false, { source: "compact" });
+dispatched.capture("dispatch-compacted");
+dispatched.event("task_complete", "dispatch-1");
+dispatched.hook("Stop", "dispatch-1");
+dispatched.capture("dispatch-done");
+dispatched.hook("SessionEnd", "dispatch-1");
+dispatched.capture("dispatch-cleanup");
+dispatched.hook("SessionStart", "");
+dispatched.event("task_started", "desktop-2");
+dispatched.hook("UserPromptSubmit", "desktop-2");
+// 子代理继承 Claude 环境也不能改写主轮次的正常来源。
+dispatched.hook("UserPromptSubmit", "child-turn", true, { agent_id: "child", agent_type: "explorer" });
+dispatched.event("task_complete", "desktop-2");
+dispatched.hook("Stop", "desktop-2");
+dispatched.capture("dispatch-next");
+const fallback = dispatchReplay("originator-fallback", "Claude Code");
+fallback.event("task_started", "legacy-turn");
+fallback.hook("SessionStart", "legacy-turn", false, { source: "compact" });
+fallback.event("task_complete", "legacy-turn");
+fallback.hook("Stop", "legacy-turn");
+fallback.capture("dispatch-fallback");
+// 首次观察线程、只有 Prompt 和 originator 时，同样可以兜底识别。
+fs.rmSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", "originator-fallback.json"));
+fallback.event("task_started", "first-prompt");
+fallback.hook("UserPromptSubmit", "first-prompt");
+fallback.event("task_complete", "first-prompt");
+fallback.hook("Stop", "first-prompt");
+fallback.capture("dispatch-fallback-prompt");
+assert.ok(!fs.existsSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", "claude-local_inherited_codex_host.json")));
 fs.writeFileSync(path.join(dir, "states.json"), JSON.stringify(states));
 const db = path.join(home, ".codex", "state_5.sqlite");
 run("sqlite3", [db, "pragma journal_mode=WAL; create table thread_read_receipts(thread_id text primary key,first_unread_turn integer,revision integer,last_published_turn integer); insert into thread_read_receipts values('codex',1,1,1),('cli',NULL,1,1);"]);
@@ -182,6 +247,61 @@ ${block("func chooseCompletionNoticeDuration(_")}
         for id in ids { result.sessions[id] = ReplayController.Session(json: data[id]!, id: id) }
         return result
     }
+    let dispatched = ReplayController()
+    dispatched.playNotificationSounds = true
+    let dispatchId = "dispatch-thread"
+    func loadDispatch(_ frame: String) {
+        dispatched.sessions[dispatchId] = ReplayController.Session(json: data[frame]!, id: dispatchId)
+    }
+    loadDispatch("dispatch-running")
+    let runningDispatch = dispatched.sessions[dispatchId]!
+    let runningTarget = data["dispatch-running"]!["focusTarget"] as? [String: Any]
+    check(runningDispatch.suppressCompletion && runningDispatch.provider == "codex" && runningDispatch.sessionId == dispatchId &&
+          runningDispatch.hostSessionId.isEmpty && (runningTarget?["url"] as? String) == "codex://threads/" + dispatchId,
+          "Codex keeps its provider and identity despite inherited Claude desktop environment")
+    check(runningDispatch.state == .tool && runningDispatch.taskStartedAt > 0 &&
+          SessionMenuRules.status(state: runningDispatch.state.rawValue).tone == .blue,
+          "Claude-dispatched Codex work retains running blue dot and task timer")
+    loadDispatch("dispatch-permission")
+    dispatched.render(state: .permission, startedAt: 0)
+    dispatched.updateCompletionNotices()
+    check(dispatched.sounds == ["Ping"] && CompletionNoticeRules.visibleBanner(dispatched.completionNotices, now: Date().timeIntervalSince1970)?.label.hasSuffix(" · Needs auth") == true,
+          "dispatched permission still plays its immediate sound and shows attention notice")
+    loadDispatch("dispatch-input")
+    dispatched.updateCompletionNotices()
+    check(CompletionNoticeRules.visibleBanner(dispatched.completionNotices, now: Date().timeIntervalSince1970)?.kind == "needs_input",
+          "dispatched input request still produces attention notice")
+    loadDispatch("dispatch-compacted")
+    check(dispatched.sessions[dispatchId]!.suppressCompletion && dispatched.sessions[dispatchId]!.taskStartedAt == runningDispatch.taskStartedAt,
+          "compaction lifecycle preserves dispatched turn and timer without inherited flag")
+    dispatched.sounds = []
+    loadDispatch("dispatch-done")
+    dispatched.playCompletionSoundIfNeeded()
+    dispatched.updateCompletionNotices()
+    check(dispatched.sessions[dispatchId]!.state == .done && dispatched.notificationSnapshots()[dispatchId]!.completedAt > 0 &&
+          dispatched.sounds.isEmpty && dispatched.completionNotices.unread.isEmpty && dispatched.completionNotices.banner == nil && dispatched.completionNotices.attention.isEmpty,
+          "normal dispatched completion stays listed but has no sound unread green dot or completion queue")
+    check(SessionMenuRules.status(state: "done", unread: dispatched.completionNotices.unread[dispatchId] != nil).tone == .none,
+          "dispatched completed row has no green dot")
+    loadDispatch("dispatch-cleanup")
+    dispatched.playCompletionSoundIfNeeded()
+    check(dispatched.sessions[dispatchId]!.suppressCompletion && dispatched.sounds.isEmpty,
+          "SessionEnd retains dispatched evidence and cannot replay a completion")
+    loadDispatch("dispatch-next")
+    dispatched.playCompletionSoundIfNeeded()
+    check(!dispatched.sessions[dispatchId]!.suppressCompletion && dispatched.sounds == ["Glass"] &&
+          dispatched.completionNotices.unread[dispatchId]?.turnId == "desktop-2" && dispatched.completionNotices.banner?.sessionId == dispatchId,
+          "same thread desktop Prompt restores completion sound unread and queue despite historical Claude Code originator and child environment")
+    let originator = ReplayController()
+    originator.playNotificationSounds = true
+    originator.sessions["originator-fallback"] = ReplayController.Session(json: data["dispatch-fallback"]!, id: "originator-fallback")
+    originator.playCompletionSoundIfNeeded()
+    check(originator.sessions["originator-fallback"]!.suppressCompletion && originator.sounds.isEmpty && originator.completionNotices.unread.isEmpty && originator.completionNotices.banner == nil,
+          "session_meta originator suppresses a recovered turn without CLAUDECODE or a captured Prompt")
+    originator.sessions["originator-fallback"] = ReplayController.Session(json: data["dispatch-fallback-prompt"]!, id: "originator-fallback")
+    originator.playCompletionSoundIfNeeded()
+    check(originator.sessions["originator-fallback"]!.suppressCompletion && originator.sounds.isEmpty && originator.completionNotices.unread.isEmpty && originator.completionNotices.banner == nil,
+          "originator also covers a first observed Prompt without environment evidence or prior turn history")
     let c = controller(["codex", "claude", "cli", "interrupted", "failed", "cleanup"])
     c.playCompletionSoundIfNeeded()
     check(Set(c.completionNotices.unread.keys) == Set(["codex", "claude", "cli"]), "real writers authorize only normal completion; interruption failure and cleanup stay read")

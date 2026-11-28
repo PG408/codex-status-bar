@@ -106,6 +106,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         var turnId: String
         var mainTurnId: String
         var notificationTurnId: String
+        var suppressCompletion: Bool
         var pid: Int32
         var entrypoint: String
         var entrypointSource: String
@@ -165,6 +166,10 @@ final class StatusController: NSObject, NSMenuDelegate {
             self.completedAt = (taskRecord?["completedAt"] as? NSNumber)?.doubleValue ?? 0
             self.taskStartedAt = (taskRecord?["startedAt"] as? NSNumber)?.doubleValue ?? 0
             self.notificationTurnId = self.mainTurnId.isEmpty ? taskRecord?["turnId"] as? String ?? "" : self.mainTurnId
+            let turnDispatch = object["turnDispatch"] as? [String: Any]
+            self.suppressCompletion = NotificationSoundRules.suppressesCompletion(provider: self.provider,
+                turnId: self.notificationTurnId, dispatchTurnId: turnDispatch?["turnId"] as? String ?? "",
+                dispatchedBy: turnDispatch?["dispatchedBy"] as? String ?? "")
             self.started = object["started"] as? Bool ?? false
             self.startedAt = (object["startedAt"] as? NSNumber)?.doubleValue ?? 0
             self.ts = (object["ts"] as? NSNumber)?.doubleValue ?? 0
@@ -760,7 +765,8 @@ final class StatusController: NSObject, NSMenuDelegate {
                 state: session.mainState.rawValue,
                 timestamp: session.ts,
                 turnId: session.notificationTurnId,
-                completedAt: completionTimestamp(for: session)
+                completedAt: completionTimestamp(for: session),
+                suppressCompletion: session.suppressCompletion
             ))
         })
     }
@@ -813,7 +819,8 @@ final class StatusController: NSObject, NSMenuDelegate {
                 hostSessionId: ClaudeSessionMetadataRules.normalizedHostId(session.hostSessionId) ?? session.hostSessionId,
                 attentionState: session.effectiveState.rawValue,
                 timestamp: session.attentionRequestedAt > 0 ? session.attentionRequestedAt : session.ts,
-                isAvailable: !isArchivedThread(session) && !isDeletedThread(session))
+                isAvailable: !isArchivedThread(session) && !isDeletedThread(session),
+                suppressCompletion: session.suppressCompletion)
         }
     }
 

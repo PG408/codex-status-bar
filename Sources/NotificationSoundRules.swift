@@ -5,9 +5,15 @@ struct SessionNotificationSnapshot: Equatable {
     let timestamp: Double
     var turnId: String = ""
     var completedAt: Double = 0
+    var suppressCompletion = false
 }
 
 enum NotificationSoundRules {
+    static func suppressesCompletion(provider: String, turnId: String,
+                                     dispatchTurnId: String, dispatchedBy: String) -> Bool {
+        provider == "codex" && !turnId.isEmpty && turnId == dispatchTurnId && dispatchedBy == "claude-code"
+    }
+
     static func completionKey(sessionId: String, turnId: String) -> String { sessionId + "\u{1f}" + turnId }
     static func shouldPlayCompletion(
         previous: [String: SessionNotificationSnapshot],
@@ -24,7 +30,8 @@ enum NotificationSoundRules {
     ) -> Set<String> {
         Set(snapshots.compactMap { sessionId, snapshot in
             // 声音不依赖已读状态；这里只用统一映射识别内部 done，完成证据和消费规则保持原样。
-            guard SessionMenuRules.status(state: snapshot.state, unread: true).kind == .done, !snapshot.turnId.isEmpty,
+            guard !snapshot.suppressCompletion,
+                  SessionMenuRules.status(state: snapshot.state, unread: true).kind == .done, !snapshot.turnId.isEmpty,
                   snapshot.completedAt.isFinite, snapshot.completedAt > 0,
                   snapshot.completedAt >= observationStartedAt else { return nil }
             return completionKey(sessionId: sessionId, turnId: snapshot.turnId)

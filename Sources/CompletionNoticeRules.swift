@@ -18,6 +18,7 @@ struct CompletionNoticeSession {
     var attentionState: String = ""
     var timestamp: Double = 0
     var isAvailable = true
+    var suppressCompletion = false
 
     var claudeReadIdentity: String { hostSessionId.isEmpty ? cliSessionId : hostSessionId }
 }
@@ -142,7 +143,8 @@ enum CompletionNoticeRules {
         }
         // 键由正常完成观察器提供；这里不能将 done 状态本身推断成新完成。
         let completed = available.filter {
-            newCompletionKeys.contains(NotificationSoundRules.completionKey(sessionId: $0.id, turnId: $0.turnId)) &&
+            !$0.suppressCompletion &&
+                newCompletionKeys.contains(NotificationSoundRules.completionKey(sessionId: $0.id, turnId: $0.turnId)) &&
                 $0.completedAt.isFinite && $0.completedAt > 0
         }.sorted { $0.completedAt == $1.completedAt ? $0.id < $1.id : $0.completedAt < $1.completedAt }
         for session in completed {
@@ -156,6 +158,7 @@ enum CompletionNoticeRules {
             guard id != clickedId, unread.completedAt.isFinite, unread.completedAt > 0,
                   now - unread.completedAt < unreadLifetime else { return false }
             guard let session = byId[id] else { return false }
+            guard !session.suppressCompletion else { return false }
             let newTurn = !session.turnId.isEmpty && session.turnId != unread.turnId
             if newTurn || ["thinking", "tool", "compacting", "subagent"].contains(session.state) { return false }
             if session.provider == "claude" {
@@ -168,7 +171,8 @@ enum CompletionNoticeRules {
             let session = byId[banner.sessionId]
             let running = session.map { ["thinking", "tool", "compacting", "subagent"].contains($0.state) } ?? false
             let newTurn = session.map { !banner.completionTurnId.isEmpty && !$0.turnId.isEmpty && $0.turnId != banner.completionTurnId } ?? false
-            if banner.sessionId == clickedId || session == nil || (!running && !newTurn && result.unread[banner.sessionId] == nil) {
+            let suppressed = session.map { $0.suppressCompletion && $0.turnId == banner.completionTurnId } ?? false
+            if banner.sessionId == clickedId || session == nil || suppressed || (!running && !newTurn && result.unread[banner.sessionId] == nil) {
                 result.banner = nil; advance = true
             } else if banner.expiresAt <= now {
                 result.banner = nil

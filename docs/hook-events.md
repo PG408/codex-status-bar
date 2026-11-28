@@ -168,6 +168,33 @@ and different prompt IDs do not interrupt the current task.
 
 A subagent payload is any payload that carries `agent_id` or `agent_type`. This covers the real Codex subagent sequence where `SubagentStart` is immediately followed by a subagent-scoped `UserPromptSubmit` and tool events in the same `session_id`.
 
+## Codex Work Dispatched by Claude Code
+
+Codex hooks inherit `CLAUDECODE=1` when Claude Code launches Codex (including
+plugin brokers and Bash commands). A main-thread `UserPromptSubmit` records
+`turnDispatch: { turnId, dispatchedBy: "claude-code" }` for that turn. A new
+Prompt in an already tracked thread without the variable records an empty `dispatchedBy`, so the same thread
+can resume normal completion alerts in Codex. Repeated events, child hooks and
+compaction retain the current turn's decision.
+
+When the current turn has no recorded decision, the writer also accepts
+`session_meta.payload.originator == "Claude Code"` from the transcript for
+recovery events, or a first observed Prompt without previous turn history.
+The thread's historical originator cannot override a later Prompt's explicit
+per-turn decision. Unreadable or malformed metadata does not suppress an
+otherwise normal completion.
+
+For a matching dispatched turn, normal completion produces no completion sound,
+notice queue entry or unread mark. Running status, elapsed time, permission and
+input notices retain their usual behavior. The session remains in the menu.
+`CLAUDE_CODE_HOST_SESSION_ID` and other inherited Claude variables never select
+the provider; only the writer's `--provider` argument does that.
+
+The native completion gate checks both `turnId` and `dispatchedBy`, and the
+notice rules reject suppressed completions independently of the sound switch.
+`scripts/verify-completion-notices-e2e.js` replays this boundary with temporary
+HOME, real writers and the application's production notification methods.
+
 ## Same-Session Turn Guard
 
 Main-thread tool and stop events must match the target session file before they can update main facts:

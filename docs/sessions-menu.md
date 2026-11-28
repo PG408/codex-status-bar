@@ -182,6 +182,13 @@ Muted sound does not suppress the visual notice. Interrupted turns, StopFailure,
 cleanup without normal completion, startup history and repeated observations
 do not create notices or unread records.
 
+Codex turns dispatched by Claude Code also skip completion sound, notices and
+unread marks, because their results return to Claude Code. They remain listed
+with normal running status and timers; permission and input requests still
+produce attention notices. A later Prompt in the same thread without
+`CLAUDECODE=1` restores normal completion alerts. The turn-scoped source and
+transcript recovery fallback are defined in `docs/hook-events.md`.
+
 Menu bar notices override ordinary status text and timers. Names use the same
 20-character Unicode truncation, with `…` for longer names.
 

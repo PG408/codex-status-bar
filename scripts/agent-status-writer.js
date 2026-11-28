@@ -8,10 +8,11 @@ const { hasSessionIndexEntry, latestThreadName } = require("./lib/session-index"
 const { sessionKindForPrompt } = require("./lib/session-kind");
 const { resolveSessionSurface } = require("./lib/session-surface");
 const { shouldSuppressSession } = require("./lib/session-visibility");
-const { normalizeHookPayload } = require("./lib/transcript-session");
+const { normalizeHookPayload, readSessionMeta } = require("./lib/transcript-session");
 const { readTaskRecord, readClaudeInterruption } = require("./lib/task-record");
 const { adaptClaudeHook, claudeSessionId, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
 const { readClaudeDesktopSession } = require("./lib/claude-session-metadata");
+const { turnDispatchFor } = require("./lib/codex-dispatch-rules");
 
 const event = process.argv[2] || "unknown";
 const provider = providerFromArgs();
@@ -466,6 +467,9 @@ function stateFor(payload, prev, facts, now, transcriptContext = {}, eventName =
     focusTarget: surface.focusTarget,
     transcript,
     taskRecord,
+    turnDispatch: turnDispatchFor({ provider, event: eventName, turnId: facts.main.turnId, previous: prev,
+      inSubagent: isSubagentPayload(payload), claudeCode: process.env.CLAUDECODE,
+      originator: provider === "codex" ? readSessionMeta(transcript)?.originator : undefined }),
     subagentTranscript: hasTranscriptSubagent
       ? transcriptContext.subagentTranscript || prev.subagentTranscript || ""
       : "",

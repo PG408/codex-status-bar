@@ -10,6 +10,8 @@ const { shouldSuppressSession } = require("./lib/session-visibility");
 const { readTaskRecord, readClaudeInterruption } = require("./lib/task-record");
 const { adaptClaudeHook, claudeSessionId, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
 const { readClaudeDesktopSession } = require("./lib/claude-session-metadata");
+const { readSessionMeta } = require("./lib/transcript-session");
+const { turnDispatchFor } = require("./lib/codex-dispatch-rules");
 
 const event = process.argv[2] || "unknown";
 const provider = providerFromArgs();
@@ -155,6 +157,9 @@ function writeLifecycleState(payload) {
       lastPromptAt: Number(prev.lastPromptAt || 0),
       attentionRequestedAt: needsInput ? Number(prev.attentionRequestedAt || 0) : 0,
       taskRecord,
+      turnDispatch: turnDispatchFor({ provider, event, turnId: taskRecord?.turnId || main.turnId, previous: prev,
+        claudeCode: process.env.CLAUDECODE,
+        originator: provider === "codex" ? readSessionMeta(transcriptPath)?.originator : undefined }),
       ...(restoring ? {
         statusFacts: {
           main,
@@ -196,6 +201,10 @@ function writeLifecycleState(payload) {
         startedAt: 0,
         ts: now,
         taskRecord,
+        turnDispatch: turnDispatchFor({ provider, event,
+          turnId: taskRecord?.turnId || prev.statusFacts?.main?.turnId || prev.turnId, previous: prev,
+          claudeCode: process.env.CLAUDECODE,
+          originator: provider === "codex" ? readSessionMeta(transcriptPath)?.originator : undefined }),
         statusFacts: {
           main: {
             state,

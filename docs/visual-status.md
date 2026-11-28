@@ -39,6 +39,9 @@ continue to replace this ordinary layout regardless of these switches.
 Dots use the same `SessionMenuRules.status` mapping and `SessionStatusDrawing`
 palette as menu rows. In ordinary lead rendering and menu rows, green
 requires a normal-completion unread record; a done state by itself does not.
+Codex turns dispatched by Claude Code produce no completion unread record or
+notice, so their completed rows display Idle without a green dot. Their running
+blue dots, timers and permission/input notices continue as usual.
 The transient completion banner uses its static green indicator described below.
 The menu bar uses a 6pt corner badge (37.5% of the 16pt source icon), extending
 1pt beyond its bottom and right edges within the existing 18pt icon slot.
