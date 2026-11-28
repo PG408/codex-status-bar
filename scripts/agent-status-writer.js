@@ -473,6 +473,9 @@ function stateFor(payload, prev, facts, now, transcriptContext = {}, eventName =
     started: true,
     startedAt: visible.startedAt,
     ts: now,
+    lastPromptAt: eventName === "UserPromptSubmit" && !isSubagentPayload(payload) ? now : Number(prev.lastPromptAt || 0),
+    attentionRequestedAt: ["permission", "needs_input"].includes(visible.state)
+      ? (prev.state === visible.state && prev.attentionRequestedAt > 0 ? prev.attentionRequestedAt : now) : 0,
     statusFacts: facts,
     ...(provider === "claude" ? claudeSessionFields(payload, prev, process.env) : {}),
   };

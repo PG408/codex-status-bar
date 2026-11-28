@@ -29,14 +29,11 @@ Agent Status Bar is strongly inspired by two reference projects [See acknowledge
 
 ## What it shows
 
-- **Thinking** - the lead session's source icon uses the existing activity tint and elapsed timer.
-- **Running a tool** - a short label such as `Running cmd`, `Editing`,
-  `Reading`, `Searching`, or `Using tool`.
-- **Compacting** - a dedicated compacting state while Codex compresses context.
-- **Awaiting permission** - a red permission indicator when Codex needs approval.
-- **Needs input** - a yellow attention indicator while Codex waits for an answer.
-- **Subagent** - a separate state for subagent activity inside a turn.
-- **Idle / done** - a resting source icon when no active work is visible.
+- **Running** - thinking, tools, compaction and subagent work share a gently breathing blue dot and the existing timer.
+- **Needs auth** - a red dot when a session, subagent or Guardian needs permission.
+- **Needs input** - an orange dot while waiting for an answer.
+- **Done** - a green dot for a completed, unread session.
+- **Idle** - no dot for idle, read completions or stale waiting sessions.
 
 Everything is controlled from the menu:
 
@@ -58,7 +55,7 @@ Everything is controlled from the menu:
 | Claude terminal CLI or SDK processes | No | Hooks require the desktop entrypoint and host session ID. |
 | Multiple simultaneous sessions | Yes | The menu bar selects one lead session; the menu lists all tracked sessions. |
 | User action requests | Yes | Permission is highest priority; explicit input requests come next. |
-| Subagent activity | Yes | Subagent and subagent permission are shown separately. |
+| Subagent activity | Yes | Work displays Running; permission displays Needs auth. |
 | Archived Desktop chats | Best effort | Archived or missing threads may only bring Codex forward. |
 | Exact terminal tab focus | No | Terminal tab/window precision is not implemented. |
 | ChatGPT or unrelated OpenAI apps | No | Only Codex hook events are tracked. |
@@ -151,8 +148,9 @@ state files win. Migration errors do not prevent startup and can retry next time
 
 Allowlisted preferences migrate from `gaobo.gl.codex-status-bar` to
 `gaobo.gl.agent-status-bar`; status item placement is excluded. Old `codex` icon
-preferences become `Default`. The visibility command and global shortcut have
-been removed. Environment overrides use `AGENT_STATUSBAR_*`, with
+preferences become `Default`. The old Codex visibility command and shortcut were
+removed; the session shortcut now defaults to `⌃⌥⌘J` and is configurable through
+`Set Shortcut…`. Environment overrides use `AGENT_STATUSBAR_*`, with
 `CODEX_STATUSBAR_*` still accepted when the new value is absent. The repository
 directory remains `codex-status-bar`.
 
@@ -192,8 +190,8 @@ The desktop host is the stable identity; CLI ids are recorded separately and
 verified against desktop metadata so nested CLI processes cannot overwrite it.
 The menu combines both providers using the same priorities, timers, sounds and
 Hide Idle Sessions preference. Its top line summarizes visible running and
-attention sessions. `Needs You` pins permission and input requests above project
-groups. Each compact row has a source application icon with a status dot,
+attention sessions. All rows share fixed project groups, including nested
+directory merging, and sort by the latest user Prompt time. Each compact row has a source application icon with a status dot,
 title and optional timer. The full status appears in a tooltip; only terminal
 sessions retain a `CLI` label.
 The menu bar Default appearance uses the same full-color source application

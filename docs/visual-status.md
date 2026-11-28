@@ -7,18 +7,34 @@ Runtime event semantics remain defined in `docs/hook-events.md`.
 ## Menu Bar Status
 
 The menu bar renders the current lead session selected by the cross-session
-priority rule. The displayed label comes from the session file when present,
-with the fallback labels below.
+priority rule. `SessionMenuRules.status` is the single presentation mapping for
+status text, tooltips, accessibility, row and menu bar colors, attention symbols,
+summary counts and the permission sound gate. Hook labels remain internal data.
 
-| Effective state | Default dot | Fallback label | Timer |
-|---|---|---|---|
-| `permission` (including subagent/Guardian permission) | system red | `Awaiting permission` | no |
-| `needs_input` | system orange | `Needs input` | no |
-| `thinking` (including subagent/Guardian activity) | system blue, gentle breathing | `Thinking` or supplied activity label | yes |
-| `tool` | system blue, gentle breathing | supplied tool label, otherwise `Using tool` | yes |
-| `compacting` | system blue, gentle breathing | `Compacting` | yes |
-| Completed and unread | system green | icon only; row tooltip `Done` | no |
-| Read `done`, `idle`, `waiting` | none | icon only for done/idle; `Waiting` for waiting | no |
+| Internal state | Display status | Dot |
+|---|---|---|
+| `thinking`, `tool`, `compacting`, `subagent` (including Guardian/subagent work) | `Running` | system blue, gentle breathing |
+| `permission` (including Guardian/subagent permission) | `Needs auth` | system red |
+| `needs_input` | `Needs input` | system orange |
+| `done` and unread | `Done` | system green |
+| `idle`, read `done`, `waiting`, interruption/failure recovered to idle | `Idle` | none |
+
+Waiting means activity has become stale; its internal state is retained while
+the presentation is Idle. Detailed tool and activity names are not displayed.
+`Show Status Text` uses only these five names, subject to the existing resting
+icon-only layout. Timers retain their existing behavior for running work.
+
+`Show Session Name`, beside `Show Status Text`, defaults off and persists across
+app restarts. When enabled, the menu bar order is application icon, current lead
+session name, status text, timer. Each text segment has its own switch. Existing
+icon-to-text and text-to-text spacing is preserved; disabled segments leave no
+gap. Names use the same truncation as completion notices: at most 20 Unicode
+characters, with the last character replaced by `…` when truncated. The tooltip
+retains the full name. The name follows the same lead session as the icon and
+state, only while running (thinking, tool, compacting or subagent work).
+Idle, done and waiting show only the icon. No visible lead means no session name.
+With all text switches off, only the icon is displayed. Completion notices
+continue to replace this ordinary layout regardless of these switches.
 
 Dots use the same `SessionMenuRules.status` mapping and `SessionStatusDrawing`
 palette as menu rows. In ordinary lead rendering and menu rows, green
@@ -32,11 +48,10 @@ the gap reveals light, dark or wallpaper-tinted menu bars without a colored ring
 Menu row dots retain their existing size and appearance-aware or selected white
 outline.
 
-Running dots breathe from 0.6 to 1 opacity over a 3.2-second cycle. When a tool
-has remained active for more than 180 seconds, only its blue dot switches to
-rapid flashing (1 / 0.12 opacity every 0.2 seconds). The source app image remains
-at full opacity and fixed size. State, tool label, task origin and timer do not
-change. A dedicated 0.2-second animation timer runs only for Default blue dots;
+Running dots breathe from 0.6 to 1 opacity over a 3.2-second cycle, regardless of
+tool duration. There is no tool-duration warning or rapid flash. The source app
+image remains at full opacity and fixed size. Internal state, task origin and
+timer do not change. A dedicated 0.2-second animation timer runs only for Default blue dots;
 session polling remains at 0.4 seconds. Static states stop that timer.
 
 ## Icon Modes
@@ -56,17 +71,31 @@ retained session supplies the source icon without a dot. With no sessions at
 all, Codex is the fallback. This presentation fallback does not change lead
 session priority or retention rules.
 
-The eight-second normal-completion banner still shows its own provider's same
-color icon and `<name>`, without a checkmark prefix, with a static green 6pt badge
-and the same transparent gap. Its color comes from the shared unread-completion
-mapping. This temporary completion indicator does not create or change unread
-records. For its full eight-second lifetime it has the highest menu bar priority,
-including over same-session new turns, subagent work and permission/input
-requests. Only clicking the noticed session row or expiry ends it; read signals
-and session cleanup do not. A new completion replaces it with the latest name,
-increments `+N` and restarts eight seconds. State sounds still occur immediately.
-After expiry the current lead state, including pending permission/input, is
-rendered normally. Animating an underlying session cannot replace the banner.
+Notices use the same color application icons and corner-badge geometry.
+Attention has a static red permission dot or orange input dot, and displays
+`<name> · Needs auth` or `<name> · Needs input`. The earliest outstanding
+request wins; `+N` counts the other requests. Requests persist until resolved.
+
+Completion notices use a static green dot without a checkmark in the title.
+The oldest unread completion is shown, with `+N` for the rest. The default
+lifetime is one minute. `Completion Notice Duration` persists 10 or 30 seconds,
+or 1, 3 or 5 minutes. Joining the queue never resets the current deadline.
+Opening the current completion through a row, notice click or shortcut marks it
+read and starts the next item with a fresh lifetime. External reads, deletion
+and archival remove queue entries. Expiry stops display without automatic
+rotation or clearing unread. A new turn clears unread but does not preempt an
+already displayed completion.
+
+Attention preempts completion; completion preempts ordinary rendering.
+An interrupted completion resumes only before its original deadline.
+Interruption never extends the deadline. Running animation cannot replace
+either notice. State sounds still occur immediately.
+
+Ordinary left-click jumps to the displayed notice. Without a notice it opens the
+menu. Right-click, Control-click and Option-click always open the menu.
+The global session shortcut (default `⌃⌥⌘J`, configurable via `Set Shortcut…`)
+opens the visible notice, otherwise the oldest unread completion, otherwise
+the menu. Registration conflicts produce a disabled warning item in the menu.
 
 `Pet` icon style is intentionally separate. PET rendering follows the PET icon
 frames and does not use the Default application's dot animations. Its rendering
@@ -75,9 +104,15 @@ derived from the same session state.
 
 ## Menu Row Status
 
+Rows and project groups sort newest Prompt first, using persisted `lastPromptAt`
+and legacy `ts` fallback, without status priority. Fixed directories and nested
+merging remain in use. There is no separate Needs You section. Permission titles
+have a red `hand.raised.fill`; input titles have an orange
+`questionmark.bubble.fill`. Both retain color and gain a white halo when selected.
+
 The menu begins with a summary of visible running and attention sessions, or
-`All idle`. `Needs You` contains permission and input requests once, followed by
-project groups for remaining visible sessions.
+`All idle`. All visible sessions, including permission and input requests, share
+the project groups.
 
 | Row element | Rule |
 |---|---|
@@ -94,7 +129,7 @@ When notification sounds are enabled:
 
 | State transition | Sound |
 |---|---|
-| Enter `permission` | `Ping` |
+| Enter `permission`, presented as `Needs auth` | `Ping` |
 | A new, eligible normal completion is consumed | `Glass` |
 | Other states | none |
 

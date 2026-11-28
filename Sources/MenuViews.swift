@@ -83,6 +83,27 @@ final class SessionStatusDotView: NSView {
     }
 }
 
+final class SessionAttentionSymbolView: NSView {
+    var symbolName: String? { didSet { needsDisplay = true } }
+    var tone: SessionRowStatus.Tone = .none { didSet { needsDisplay = true } }
+    var selected = false { didSet { needsDisplay = true } }
+    override func draw(_ dirtyRect: NSRect) {
+        guard let symbolName, let color = SessionStatusDrawing.color(tone),
+              let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: nil) else { return }
+        // 单色遮罩保留问号等透明细节，避免 palette 将多层符号填成同色实心块。
+        let image = NSImage(size: bounds.size, flipped: false) { rect in
+            symbol.draw(in: rect.insetBy(dx: 1, dy: 1))
+            color.setFill()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+        NSGraphicsContext.saveGraphicsState()
+        if selected { NSGraphicsContext.current?.cgContext.setShadow(offset: .zero, blur: 2, color: NSColor.white.cgColor) }
+        image.draw(in: bounds)
+        NSGraphicsContext.restoreGraphicsState()
+    }
+}
+
 final class SessionRowView: NSView {
     let id: String
     var onClick: (() -> Void)?
@@ -92,6 +113,7 @@ final class SessionRowView: NSView {
     private let sourceView = NSImageView()
     private let fallbackField = NSTextField(labelWithString: "")
     private let statusDot = SessionStatusDotView()
+    private let attentionView = SessionAttentionSymbolView()
     private let highlightView = NSVisualEffectView()
     private let rowH: CGFloat = 24
     private var hovered = false
@@ -126,13 +148,14 @@ final class SessionRowView: NSView {
         sourceView.imageScaling = .scaleProportionallyDown
         addSubview(sourceView)
         addSubview(statusDot)
+        addSubview(attentionView)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     override var acceptsFirstResponder: Bool { true }
 
     func configure(name: String, timer: String?, provider: String, sourceIcon: NSImage?,
-                   status: SessionRowStatus, isCLI: Bool, unread: Bool = false) {
+                   status: SessionRowStatus, isCLI: Bool, unread: Bool = false, attentionSymbol: String? = nil) {
         nameField.stringValue = name
         nameField.font = unread ? .systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .bold) : .menuFont(ofSize: 0)
         toolTip = status.text
@@ -144,6 +167,9 @@ final class SessionRowView: NSView {
         fallbackField.stringValue = SessionMenuRules.sourceAbbreviation(provider: provider)
         fallbackField.isHidden = sourceIcon != nil
         statusTone = status.tone
+        attentionView.symbolName = attentionSymbol
+        attentionView.tone = status.tone
+        attentionView.isHidden = attentionSymbol == nil
         statusDot.isHidden = status.tone == .none
         setAccessibilityLabel(name)
         setAccessibilityValue([provider == "claude" ? "Claude" : "Codex", status.text, timer, isCLI ? "CLI" : nil]
@@ -167,12 +193,18 @@ final class SessionRowView: NSView {
         cliField.frame = NSRect(x: cliRight - cliWidth, y: 5.5, width: cliWidth, height: 13)
         let titleRight = cliRight - cliWidth - (cliField.isHidden ? 0 : 8)
         nameField.frame = NSRect(x: 46, y: 3.5, width: max(0, titleRight - 46), height: 17)
+        if !attentionView.isHidden {
+            let measured = ceil((nameField.stringValue as NSString).size(withAttributes: [.font: nameField.font!]).width)
+            nameField.frame.size.width = min(measured, max(0, titleRight - 46 - 20))
+            attentionView.frame = NSRect(x: nameField.frame.maxX + 4, y: 4, width: 16, height: 16)
+        }
         timerField.frame = NSRect(x: timerX, y: 3.5, width: timerWidth, height: 17)
     }
 
     private func updateColors() {
         statusDot.color = SessionStatusDrawing.color(statusTone)
         statusDot.borderColor = hovered ? .white : .windowBackgroundColor
+        attentionView.selected = hovered
         let selected = NSColor.selectedMenuItemTextColor
         nameField.textColor = hovered ? selected : .labelColor
         for field in [timerField, cliField, fallbackField] {

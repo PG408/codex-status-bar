@@ -23,7 +23,8 @@ enum NotificationSoundRules {
         observationStartedAt: Double
     ) -> Set<String> {
         Set(snapshots.compactMap { sessionId, snapshot in
-            guard snapshot.state == "done", !snapshot.turnId.isEmpty,
+            // 声音不依赖已读状态；这里只用统一映射识别内部 done，完成证据和消费规则保持原样。
+            guard SessionMenuRules.status(state: snapshot.state, unread: true).kind == .done, !snapshot.turnId.isEmpty,
                   snapshot.completedAt.isFinite, snapshot.completedAt > 0,
                   snapshot.completedAt >= observationStartedAt else { return nil }
             return completionKey(sessionId: sessionId, turnId: snapshot.turnId)

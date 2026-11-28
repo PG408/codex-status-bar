@@ -36,16 +36,45 @@ for (const provider of ["codex", "claude"]) {
   const id = provider === "claude" ? "claude-" + host : codex;
   states[id] = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", id + ".json")));
   assert.equal(states[id].project, "migrate-20261128");
+  const firstPrompt = states[id].lastPromptAt;
+  assert.ok(firstPrompt > 0);
+  for (const event of ["PreToolUse", "PostToolUse"]) {
+    run(process.execPath, ["scripts/agent-status-writer.js", event, "--provider", provider], { input: JSON.stringify({
+      session_id: provider === "claude" ? "claude-main" : codex, prompt_id: "turn", turn_id: "turn", cwd: liveCwd,
+      tool_name: "Bash", tool_use_id: "tool-1" }) });
+    const state = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", id + ".json")));
+    assert.equal(state.lastPromptAt, firstPrompt, provider + " tool event must preserve prompt ordering");
+    assert.ok(state.ts > firstPrompt);
+    states[id] = state;
+  }
+  let requestTime;
+  for (let repeat = 0; repeat < 2; repeat++) {
+    run(process.execPath, ["scripts/agent-status-writer.js", "PermissionRequest", "--provider", provider], { input: JSON.stringify({
+      session_id: provider === "claude" ? "claude-main" : codex, prompt_id: "turn", turn_id: "turn", cwd: liveCwd,
+      tool_name: "Bash", tool_use_id: "permission-1" }) });
+    const state = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", id + ".json")));
+    assert.ok(state.attentionRequestedAt > 0);
+    if (requestTime) assert.equal(state.attentionRequestedAt, requestTime, "repeated permission event cannot reorder request");
+    requestTime = state.attentionRequestedAt;
+    assert.equal(state.lastPromptAt, firstPrompt);
+  }
+  run(process.execPath, ["scripts/agent-lifecycle-writer.js", "SessionStart", "--provider", provider], { input: JSON.stringify({
+    session_id: provider === "claude" ? "claude-main" : codex, source: "compact", cwd: liveCwd }) });
+  states[id] = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", id + ".json")));
+  assert.equal(states[id].lastPromptAt, firstPrompt, "lifecycle writer must preserve prompt time");
 }
 json(path.join(dir, "states.json"), states);
-const snapshot = (id, directory, state = "thinking") => ({ id, directory, state, project: "live-child" });
+let promptOrder = 1000;
+const snapshot = (id, directory, state = "thinking") => ({ id, directory, state, project: "live-child", lastPromptAt: promptOrder--, timestamp: 2000 });
 const cases = [
   { name: "nested directories merge into outermost visible project", rows: [snapshot("deep", project + "/tests/runs"), snapshot("middle", project + "/tests"), snapshot("outer", project)], expected: [{ title: "parallel-knowledge-review", ids: ["deep", "middle", "outer"] }] },
   { name: "similar prefix is not a descendant", rows: [snapshot("b", project + "/b"), snapshot("bc", project + "/bc")], expected: [{ title: "b", ids: ["b"] }, { title: "bc", ids: ["bc"] }] },
   { name: "invisible outer directory cannot absorb visible child", rows: [snapshot("outer", project), snapshot("child", project + "/tests")], visible: ["child"], expected: [{ title: "tests", ids: ["child"] }] },
   { name: "same basenames in independent directories stay separate", rows: [snapshot("a", path.join(dir, "a/repo")), snapshot("b", path.join(dir, "b/repo"))], expected: [{ title: "repo", ids: ["a"] }, { title: "repo", ids: ["b"] }] },
   { name: "lexical normalization preserves directory boundaries", rows: [snapshot("child", project + "/tests/./runs/../runs/"), snapshot("outer", project + "/")], expected: [{ title: "parallel-knowledge-review", ids: ["child", "outer"] }] },
-  { name: "Needs You remains separate and does not create a project group", rows: [snapshot("attention", project, "permission"), snapshot("child", project + "/tests")], expected: [{ title: "Needs You", ids: ["attention"] }, { title: "tests", ids: ["child"] }] },
+  { name: "attention stays in project and participates in nested merging", rows: [snapshot("attention", project, "permission"), snapshot("child", project + "/tests")], expected: [{ title: "parallel-knowledge-review", ids: ["attention", "child"] }] },
+  { name: "prompt time outranks status and later tool timestamps", rows: [{ ...snapshot("old", project, "permission"), lastPromptAt: 10, timestamp: 9999 }, { ...snapshot("new", project), lastPromptAt: 20, timestamp: 21 }], expected: [{ title: "parallel-knowledge-review", ids: ["new", "old"] }] },
+  { name: "legacy timestamp fallback orders project groups", rows: [{ ...snapshot("old", project), lastPromptAt: 10 }, { ...snapshot("legacy", path.join(dir, "other")), lastPromptAt: 0, timestamp: 30 }, { ...snapshot("nested", project + "/tests"), lastPromptAt: 40 }], expected: [{ title: "parallel-knowledge-review", ids: ["nested", "old"] }, { title: "other", ids: ["legacy"] }] },
 ];
 json(path.join(dir, "cases.json"), cases);
 const main = fs.readFileSync(path.join(root, "Sources/main.swift"), "utf8");
@@ -80,7 +109,8 @@ ${block("    func menuSnapshots(_")}
     func check(_ passed: Bool, _ name: String) { checks.append(["name": name, "passed": passed]); print((passed ? "PASS " : "FAIL ") + name) }
     let fixed = c.menuSnapshots(sessions)
     check(fixed.allSatisfy { $0.directory == ${JSON.stringify(project)} }, "production snapshots prefer Claude metadata cwd and Codex SQLite cwd over live hook project")
-    check(SessionMenuRules.sections(fixed) == [MenuSessionSection(title: "parallel-knowledge-review", ids: sessions.map(\\.id))], "both providers group under the same fixed project")
+    let orderedIds = sessions.sorted { $0.lastPromptAt > $1.lastPromptAt }.map(\\.id)
+    check(SessionMenuRules.sections(fixed) == [MenuSessionSection(title: "parallel-knowledge-review", ids: orderedIds)], "both providers group under the same fixed project in prompt order")
     check(fixed.map(\\.id) == sessions.map(\\.id) && sessions.allSatisfy { $0.project == "migrate-20261128" }, "grouping preserves session identities and original state")
     for cwd: Any in ["", 42] {
         try JSONSerialization.data(withJSONObject: ["sessionId": "${host}", "cliSessionId": "claude-main", "cwd": cwd, "originCwd": ${JSON.stringify(project)}])
@@ -92,13 +122,14 @@ ${block("    func menuSnapshots(_")}
     check(legacy["${codex}"]?.archived == true && legacy["${codex}"]?.cwd == "", "SQLite without cwd retains archive metadata")
     c.threadMetadata = legacy; c.claudeThreadMetadata = [:]
     let fallback = SessionMenuRules.sections(c.menuSnapshots(sessions))
-    check(fallback == [MenuSessionSection(title: "migrate-20261128", ids: sessions.map(\\.id))], "missing fixed directories retain legacy grouping")
+    check(fallback == [MenuSessionSection(title: "migrate-20261128", ids: orderedIds)], "missing fixed directories retain legacy grouping")
     let cases = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: directory + "/cases.json"))) as! [[String: Any]]
     for item in cases {
-        let rows = item["rows"] as! [[String: String]]
+        let rows = item["rows"] as! [[String: Any]]
         let visible = item["visible"] as? [String]
-        let snapshots = rows.filter { visible?.contains($0["id"]!) ?? true }.map {
-            MenuSessionSnapshot(id: $0["id"]!, project: $0["project"]!, state: $0["state"]!, directory: $0["directory"]!)
+        let snapshots = rows.filter { visible?.contains($0["id"] as! String) ?? true }.map {
+            MenuSessionSnapshot(id: $0["id"] as! String, project: $0["project"] as! String, state: $0["state"] as! String, directory: $0["directory"] as! String,
+                lastPromptAt: ($0["lastPromptAt"] as! NSNumber).doubleValue, timestamp: ($0["timestamp"] as! NSNumber).doubleValue)
         }
         let sections = SessionMenuRules.sections(snapshots)
         let expected = (item["expected"] as! [[String: Any]]).map { MenuSessionSection(title: $0["title"] as! String, ids: $0["ids"] as! [String]) }
@@ -117,7 +148,7 @@ fs.writeFileSync(path.join(dir, "Replay.swift"), source);
 const hashes = () => [db, legacyDB].map(file => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"));
 const before = hashes();
 try {
-  const sources = ["SessionMenuRules", "ThreadMetadataStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "CompletionNoticeRules", "NotificationSoundRules"];
+  const sources = ["SessionMenuRules", "ThreadMetadataStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "StatusBarTitleRules", "CompletionNoticeRules", "NotificationSoundRules"];
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), path.join(dir, "Replay.swift"), "-o", path.join(dir, "replay")]);
   console.log(run(path.join(dir, "replay"), []));
   assert.deepEqual(hashes(), before, "native metadata reads must not modify SQLite files");

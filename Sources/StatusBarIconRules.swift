@@ -14,16 +14,15 @@ enum StatusBarIconRules {
     }
 
     static func tone(state: String, unread: Bool, hasVisibleSession: Bool) -> SessionRowStatus.Tone {
-        hasVisibleSession ? SessionMenuRules.status(state: state, label: "", unread: unread).tone : .none
+        hasVisibleSession ? SessionMenuRules.status(state: state, unread: unread).tone : .none
     }
 
     static func shouldAnimate(style: String, tone: SessionRowStatus.Tone) -> Bool {
         style == "default" && tone == .blue
     }
 
-    static func opacity(tone: SessionRowStatus.Tone, warning: Bool, frame: Int) -> Double {
+    static func opacity(tone: SessionRowStatus.Tone, frame: Int) -> Double {
         guard tone == .blue else { return 1 }
-        if warning { return frame % 2 == 0 ? 1 : 0.12 }
         return 0.8 + 0.2 * cos(Double(frame % 16) * 2 * .pi / 16)
     }
 }

@@ -5,6 +5,10 @@ const fs = require("fs");
 const path = require("path");
 // 本轮风险：角标超过 6pt、透明环仍被填成背景色、clear 擦掉父背景、
 // 抗锯齿掩盖透明度错误、完成提示漏改几何、颜色/动画或列表行发生回归。
+// 会话名风险：默认值或持久化错误、段落间距重叠、Unicode 截断错误、主会话切换缓存旧名、
+// 无可见会话仍显示名字、idle/done/waiting 泄漏名字、完成提示受开关干扰。
+// 五状态风险：原始工具文案泄漏、已读 done/等待误显绿点、失败误显蓝点、
+// 菜单栏/行/tooltip 颜色或文案分叉、长工具仍快闪、合并运行状态影响原有声音与计时。
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, ".tmp/color-status-icons-e2e");
 fs.mkdirSync(output, { recursive: true });
@@ -29,7 +33,13 @@ for (const provider of ["codex", "claude"]) {
     env: { ...env, CLAUDE_CODE_ENTRYPOINT: "claude-desktop", CLAUDE_CODE_HOST_SESSION_ID: "local_11111111-1111-4111-8111-111111111111" },
     input: JSON.stringify({ session_id: provider, entrypoint: "codex-desktop", transcript_path: path.join(dir, provider + ".jsonl") }),
   });
+  run(process.execPath, ["scripts/agent-status-writer.js", "PreToolUse", ...(provider === "claude" ? ["--provider", "claude"] : [])], {
+    env: { ...env, CLAUDE_CODE_ENTRYPOINT: "claude-desktop", CLAUDE_CODE_HOST_SESSION_ID: host },
+    input: JSON.stringify({ session_id: provider, tool_name: "Bash", tool_use_id: "display-tool", entrypoint: "codex-desktop" }),
+  });
   states[provider] = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", provider === "claude" ? "claude-" + host + ".json" : provider + ".json")));
+  assert.equal(states[provider].state, "tool");
+  assert.notEqual(states[provider].label, "Running", "writer keeps the internal detailed tool label");
 }
 fs.writeFileSync(path.join(dir, "states.json"), JSON.stringify(states));
 const main = fs.readFileSync(path.join(root, "Sources/main.swift"), "utf8");
@@ -42,12 +52,38 @@ function block(signature) {
 const methods = ["updateStatusIconSource(lead:", "render(state:", "synchronizeIconAnimation()", "advanceIconAnimation()",
   "icon(for", "applyTitle()", "applyIconOnlyStatus(to", "applyCompletionBanner(_", "applyAccessibility(to",
   "statusTitleLayout(label:", "statusTitleFont()", "statusTitleAttributes()", "measuredTextWidth(_", "currentStatusTimer()", "currentElapsedSeconds()", "elapsed(_",
-  "petIcon(source:", "shouldAnimate(state:", "petAnimation(for"];
+  "petIcon(source:", "shouldAnimate(state:", "petAnimation(for", "sessionName(for"];
 const source = `
 import AppKit
 typealias NSStatusBarButton = NSButton
 final class TestStatusItem { let button: NSButton? = NSButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24)); var length: CGFloat = 24 }
 final class Canvas: NSView { override func draw(_ rect: NSRect) { NSColor.windowBackgroundColor.setFill(); rect.fill() } }
+final class TemporaryDefaults {
+    let path: String
+    var values: [String: Any] = [:]
+    init(path: String) {
+        self.path = path
+        if let data = FileManager.default.contents(atPath: path) {
+            values = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] ?? [:]
+        }
+    }
+    func object(forKey key: String) -> Any? { values[key] }
+    func bool(forKey key: String) -> Bool { values[key] as? Bool ?? false }
+    func set(_ value: Bool, forKey key: String) {
+        values[key] = value
+        try! PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+            .write(to: URL(fileURLWithPath: path), options: .atomic)
+    }
+}
+enum UserDefaults { static var standard = TemporaryDefaults(path: ${JSON.stringify(path.join(dir, "preferences.plist"))}) }
+final class RecordingBitmapRenderer {
+    let renderer = StatusItemBitmapRenderer()
+    var content: StatusItemBitmapContent?
+    func image(cacheKey: String, content: StatusItemBitmapContent) -> NSImage {
+        self.content = content
+        return renderer.image(cacheKey: cacheKey, content: content)
+    }
+}
 final class ReplayController {
 ${["enum State:", "enum IconStyle:", "struct Session {", "struct PetInfo {", "struct PetAnimation {", "struct StatusTitleLayout {", "var defaultIconTone:"].map(name => block("    " + name)).join("\n")}
     var sessions: [String: Session] = [:]
@@ -55,20 +91,26 @@ ${["enum State:", "enum IconStyle:", "struct Session {", "struct PetInfo {", "st
     func visibleMenuSessions() -> [Session] { sessions.values.filter { visibleIds.contains($0.id) } }
     func isDisplayableSession(_ session: Session) -> Bool { visibleIds.contains(session.id) }
     let statusItem = TestStatusItem()
-    let statusBitmapRenderer = StatusItemBitmapRenderer()
-    var activeProvider = "codex", activeLabel = "", selectedPetId = ""
+    let statusBitmapRenderer = RecordingBitmapRenderer()
+    var showSessionName = false
+    let defaultThreadName = "Unknown"
+    var claudeThreadMetadata: [String: ClaudeSessionMetadata] = [:]
+    func restoreSessionNamePreference() {
+        let defaults = UserDefaults.standard
+${block('        if defaults.object(forKey: "showSessionName") != nil {')}
+    }
+    var activeProvider = "codex", selectedPetId = ""
     var activeSessionId: String?
     var activeHasVisibleSession = false
     var activeState: State = .idle
     var activeStartedAt: Double = 0
-    var activeIconWarning = false, showTimer = true, showStatusText = true
+    var showTimer = true, showStatusText = true
     var frameIndex = 0
     var iconStyle: IconStyle = .default
     var iconAnimationTimer: Timer?
     var completionNotices = CompletionNoticeState()
     let statusIconWidth: CGFloat = 18, statusIconLeftInset: CGFloat = 1, statusIconTextGap: CGFloat = 2,
         statusIconTimerGap: CGFloat = 2, statusTextTimerGap: CGFloat = 6, statusTimerSafetyPadding: CGFloat = 1, statusVerticalInset: CGFloat = 2
-    let amber = NSColor(srgbRed: 0.95, green: 0.70, blue: 0.16, alpha: 1)
     var loads: [String] = []
     lazy var applicationIcons = ApplicationIconStore(load: { [unowned self] bundle in
         self.loads.append(bundle)
@@ -83,6 +125,7 @@ ${["enum State:", "enum IconStyle:", "struct Session {", "struct PetInfo {", "st
     let sprite = NSImage(size: NSSize(width: 192 * 6, height: 208 * 9), flipped: false) { rect in NSColor.systemPink.setFill(); rect.fill(); return true }
     func petImage(for pet: PetInfo) -> NSImage? { sprite }
 ${methods.map(name => block("    func " + name)).join("\n")}
+${block("func toggleSessionName()")}
 }
 @main struct Replay {
  static func main() throws {
@@ -95,6 +138,96 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     var checks: [[String: Any]] = []
     var badgeMeasurements: [[String: Any]] = []
     func check(_ passed: Bool, _ name: String) { checks.append(["name": name, "passed": passed]); print((passed ? "PASS " : "FAIL ") + name) }
+    let preference = ReplayController()
+    preference.restoreSessionNamePreference()
+    check(!preference.showSessionName, "session name preference defaults off")
+    preference.toggleSessionName()
+    UserDefaults.standard = TemporaryDefaults(path: UserDefaults.standard.path)
+    let restored = ReplayController(); restored.restoreSessionNamePreference()
+    check(restored.showSessionName && UserDefaults.standard.bool(forKey: "showSessionName"), "production toggle persists enabled preference across controller restart in temporary plist")
+    restored.toggleSessionName()
+    UserDefaults.standard = TemporaryDefaults(path: UserDefaults.standard.path)
+    let disabled = ReplayController(); disabled.restoreSessionNamePreference()
+    check(!disabled.showSessionName, "disabled preference also persists across restart")
+    let layoutController = ReplayController()
+    layoutController.sessions = c.sessions
+    layoutController.sessions["codex"]?.threadName = "1234567890123456789012345"
+    layoutController.sessions["claude"]?.threadName = "Claude switched session"
+    layoutController.visibleIds = ["codex", "claude"]
+    layoutController.updateStatusIconSource(lead: layoutController.sessions["codex"])
+    let shortName = "1234567890123456789…"
+    check(StatusBarTitleRules.truncatedName(String(repeating: "中", count: 20)).count == 20 &&
+          StatusBarTitleRules.truncatedName(String(repeating: "👩🏽‍💻", count: 21)) == String(repeating: "👩🏽‍💻", count: 19) + "…",
+          "shared completion and session name truncation preserves twenty-character boundary and whole Unicode graphemes")
+    for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+        layoutController.statusItem.button!.appearance = NSAppearance(named: appearance)
+        let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 580, height: 8 * 28))
+        canvas.appearance = NSAppearance(named: appearance)
+        for mask in 0..<8 {
+            layoutController.showSessionName = mask & 4 != 0
+            layoutController.showStatusText = mask & 2 != 0
+            layoutController.showTimer = mask & 1 != 0
+            layoutController.statusBitmapRenderer.content = nil
+            layoutController.render(state: .tool, startedAt: Date().timeIntervalSince1970 - 65)
+            let image = layoutController.statusItem.button!.image!
+            if mask == 0 {
+                check(layoutController.statusBitmapRenderer.content == nil && layoutController.statusItem.length == NSStatusItem.squareLength,
+                      theme + " all three switches off uses only icon")
+            } else {
+                let content = layoutController.statusBitmapRenderer.content!
+                check(content.sessionName == (mask & 4 != 0 ? shortName : "") &&
+                      content.label == (mask & 2 != 0 ? "Running" : "") &&
+                      content.timer.isEmpty == (mask & 1 == 0), theme + " title segments follow switch mask \\(mask)")
+                var previousRight = content.iconRect.maxX
+                var textSeen = false
+                for (text, rect) in [(content.sessionName, content.sessionNameRect), (content.label, content.labelRect), (content.timer, content.timerRect)] where !text.isEmpty {
+                    check(rect.minX >= previousRight + (textSeen ? 6 : 2) && rect.maxX <= content.size.width,
+                          theme + " title segments remain ordered with existing gaps and no overlap mask \\(mask)")
+                    previousRight = rect.maxX; textSeen = true
+                    for scale in [1, 2] {
+                        let bitmap = image.representations.compactMap { $0 as? NSBitmapImageRep }.first { $0.pixelsHigh == Int(image.size.height) * scale }!
+                        let xs = Int(rect.minX * CGFloat(scale))..<min(bitmap.pixelsWide, Int(rect.maxX * CGFloat(scale)))
+                        check(xs.contains { x in (0..<bitmap.pixelsHigh).contains { y in bitmap.colorAt(x: x, y: y)!.alphaComponent > 0.1 } },
+                              theme + " \\(scale)x nonempty title segment has visible pixels mask \\(mask)")
+                    }
+                }
+            }
+            let preview = NSImageView(frame: NSRect(x: 10, y: mask * 28 + 3, width: Int(image.size.width), height: Int(image.size.height)))
+            preview.image = image; canvas.addSubview(preview)
+        }
+        let bitmap = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds)!
+        canvas.appearance?.performAsCurrentDrawingAppearance { canvas.cacheDisplay(in: canvas.bounds, to: bitmap) }
+        try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: directory + "/session-name-" + theme + ".png"))
+    }
+    layoutController.showSessionName = true; layoutController.showStatusText = false; layoutController.showTimer = false
+    layoutController.updateStatusIconSource(lead: layoutController.sessions["claude"])
+    for (state, label): (ReplayController.State, String) in [(.thinking, "Thinking"), (.tool, "Running cmd"), (.compacting, "Compacting"), (.thinking, "Subagent")] {
+        layoutController.render(state: state, startedAt: 1)
+        check(!(layoutController.statusBitmapRenderer.content?.sessionName.isEmpty ?? true), label + " retains running lead name")
+    }
+    layoutController.render(state: .thinking, startedAt: 0)
+    check(layoutController.statusBitmapRenderer.content?.sessionName == StatusBarTitleRules.truncatedName("Claude switched session") &&
+          layoutController.statusItem.button!.toolTip == "Claude switched session — Running", "session name follows actual icon lead and tooltip retains full title")
+    let previousNameImage = layoutController.statusItem.button!.image!
+    layoutController.sessions["claude"]?.threadName = "Renamed session"
+    layoutController.applyTitle()
+    check(layoutController.statusBitmapRenderer.content?.sessionName == "Renamed session" && layoutController.statusItem.button!.image !== previousNameImage,
+          "same-lead rename invalidates title bitmap cache")
+    for state in [ReplayController.State.idle, .done, .waiting] {
+        layoutController.showStatusText = true; layoutController.showTimer = true
+        layoutController.statusBitmapRenderer.content = nil
+        layoutController.render(state: state, startedAt: 1)
+        check(layoutController.statusBitmapRenderer.content == nil && layoutController.statusItem.length == NSStatusItem.squareLength,
+              state.rawValue + " hides name and all ordinary text even when switches are enabled")
+    }
+    layoutController.visibleIds = []; layoutController.updateStatusIconSource(lead: nil)
+    layoutController.statusBitmapRenderer.content = nil; layoutController.applyTitle()
+    check(layoutController.statusBitmapRenderer.content == nil, "no visible lead suppresses name despite retained source icon")
+    layoutController.completionNotices.banner = CompletionNoticeBanner(sessionId: "codex", provider: "codex", name: "Completed banner", expiresAt: Date().timeIntervalSince1970 + 8, additionalCount: 2)
+    layoutController.applyTitle()
+    check(layoutController.statusBitmapRenderer.content?.label == "Completed banner +2" && layoutController.statusBitmapRenderer.content?.sessionName == "",
+          "completion banner overrides all three enabled text switches")
+    layoutController.iconAnimationTimer?.invalidate()
     let raster = StatusItemBitmapRenderer()
     var key = 0
     func pixels(_ icon: NSImage, scale: Int = 2) -> NSBitmapImageRep {
@@ -112,7 +245,23 @@ ${methods.map(name => block("    func " + name)).join("\n")}
         let a = a.usingColorSpace(.deviceRGB)!, b = b.usingColorSpace(.deviceRGB)!
         return abs(a.redComponent - b.redComponent) < 0.06 && abs(a.greenComponent - b.greenComponent) < 0.06 && abs(a.blueComponent - b.blueComponent) < 0.06
     }
-    let cases: [(ReplayController.State, Bool)] = [(.permission,false),(.needsInput,false),(.thinking,false),(.tool,false),(.compacting,false),(.done,true),(.done,false),(.idle,false),(.waiting,false)]
+    let aliases: [(String, Bool, String, SessionRowStatus.Tone)] = [
+        ("thinking",false,"Running",.blue), ("tool",false,"Running",.blue), ("compacting",false,"Running",.blue), ("subagent",false,"Running",.blue),
+        ("permission",false,"Needs auth",.red), ("needs_input",false,"Needs input",.orange),
+        ("done",true,"Done",.green), ("done",false,"Idle",.none), ("idle",false,"Idle",.none),
+        ("idle",true,"Idle",.none), ("waiting",false,"Idle",.none), ("waiting",true,"Idle",.none),
+        ("interrupted",false,"Idle",.none), ("failed",false,"Idle",.none)]
+    for (state, unread, text, tone) in aliases {
+        let status = SessionMenuRules.status(state: state, unread: unread)
+        check(status.text == text && status.tone == tone, "single mapping covers " + state + " unread=\\(unread)")
+        let parts = StatusBarTitleRules.parts(name: "A session", hasVisibleSession: true, state: state, unread: unread, timer: "10s",
+            showSessionName: true, showStatusText: true, showTimer: true)
+        check(parts.label.isEmpty || parts.label == text, "Show Status Text uses only shared display name for " + state)
+        check(!["Idle", "Done"].contains(text) || parts.sessionName.isEmpty, "resting alias cannot leak session name for " + state)
+    }
+    let cases: [(ReplayController.State, Bool, String)] = [(.permission,false,"Needs auth"),(.needsInput,false,"Needs input"),
+        (.thinking,false,"Running"),(.tool,false,"Running"),(.compacting,false,"Running"),(.done,true,"Done"),
+        (.done,false,"Idle"),(.idle,false,"Idle"),(.idle,true,"Idle"),(.waiting,false,"Idle")]
     for (theme, name) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
         let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 570, height: CGFloat(cases.count * 26)))
         canvas.appearance = NSAppearance(named: name)
@@ -122,8 +271,14 @@ ${methods.map(name => block("    func " + name)).join("\n")}
                 c.updateStatusIconSource(lead: c.sessions[provider])
                 c.completionNotices.unread = test.1 ? [provider: UnreadCompletion(turnId: "turn", completedAt: Date().timeIntervalSince1970)] : [:]
                 c.frameIndex = 0
-                c.render(state: test.0, label: "Running cmd", startedAt: 100)
-                let rowTone = SessionMenuRules.status(state: test.0.rawValue, label: "", unread: test.1).tone
+                c.render(state: test.0, startedAt: 100)
+                check(c.statusItem.button!.toolTip == test.2 && (c.statusItem.button!.accessibilityValue() as? String)?.hasPrefix(test.2) == true,
+                      theme + " " + provider + " tooltip and accessibility use " + test.2)
+                if test.2 == "Running" {
+                    check(c.statusBitmapRenderer.content?.label == "Running" && c.sessions[provider]!.label != "Running",
+                          theme + " raw writer label cannot reach displayed status text")
+                }
+                let rowTone = SessionMenuRules.status(state: test.0.rawValue, unread: test.1).tone
                 check(c.defaultIconTone == rowTone, theme + " " + provider + " " + test.0.rawValue + " shares menu row tone")
                 let icon = c.icon(for: test.0, frame: 0)
                 check(!icon.isTemplate && icon.size == NSSize(width: 18, height: 18), theme + " color icon retains menu-bar dimensions")
@@ -178,22 +333,22 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     check(c.loads.count == 2, "bar and row share one cached source lookup per provider")
     c.updateStatusIconSource(lead: c.sessions["codex"])
     c.completionNotices = CompletionNoticeState()
-    c.render(state: .tool, label: "Running cmd", startedAt: Date().timeIntervalSince1970 - 60)
+    c.render(state: .tool, startedAt: Date().timeIntervalSince1970 - 60)
     check(c.iconAnimationTimer?.timeInterval == 0.2, "running default schedules low-rate dot-only animation")
     let origin = c.activeStartedAt
     c.frameIndex = 0; c.applyTitle(); let before = c.statusItem.button!.image!
     c.iconAnimationTimer?.fire(); let after = c.statusItem.button!.image!
-    check(before !== after && c.frameIndex == 1 && c.activeStartedAt == origin && c.activeLabel == "Running cmd", "animation invalidates bitmap cache without changing task timing or label")
-    let breath = (0..<16).map { StatusBarIconRules.opacity(tone: .blue, warning: false, frame: $0) }
+    check(before !== after && c.frameIndex == 1 && c.activeStartedAt == origin && c.statusBitmapRenderer.content?.label == "Running", "animation invalidates bitmap cache without changing task timing or label")
+    let breath = (0..<16).map { StatusBarIconRules.opacity(tone: .blue, frame: $0) }
     check(breath.min()! >= 0.59 && breath.max()! == 1 && Set(breath).count > 4, "breathing uses a gentle 3.2-second opacity cycle")
-    check(!SessionStateRules.isLongRunningTool(state: "tool", ts: 100, now: 280) && SessionStateRules.isLongRunningTool(state: "tool", ts: 100, now: 280.1), "tool warning threshold remains more than three minutes")
-    c.activeIconWarning = true
-    let warningOn = pixels(c.icon(for: .tool, frame: 0)), warningOff = pixels(c.icon(for: .tool, frame: 1))
-    check(color(warningOn, 15, 3).alphaComponent > 0.99 && abs(color(warningOff, 15, 3).alphaComponent - 0.12) < 0.02 &&
-          close(color(warningOn, 8, 12), color(warningOff, 8, 12)), "fast warning blinks badge opacity only and keeps source icon unchanged")
-    c.frameIndex = 5; c.render(state: .tool, label: "Running cmd", startedAt: origin, iconWarning: true)
+    c.render(state: .tool, startedAt: Date().timeIntervalSince1970 - 600)
+    for frame in 0..<16 {
+        let pixel = color(pixels(c.icon(for: .tool, frame: frame)), 15, 3)
+        check(pixel.alphaComponent >= 0.59, "long-running tool stays gently breathing without a rapid near-off flash")
+    }
+    c.frameIndex = 5; c.render(state: .tool, startedAt: origin)
     check(c.frameIndex == 5, "regular evaluation does not reset breathing or blink phase")
-    c.render(state: .permission, label: "Awaiting permission", startedAt: 0)
+    c.render(state: .permission, startedAt: 0)
     check(c.iconAnimationTimer == nil, "attention stops running animation")
     c.sessions["codex"]?.ts = 10; c.sessions["claude"]?.ts = 20
     c.visibleIds = []; c.updateStatusIconSource(lead: nil)
@@ -203,11 +358,11 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     check(ApplicationStatusIconRenderer.image(source: nil, provider: "claude", tone: .none).tiffRepresentation != nil, "missing installed app has neutral source abbreviation fallback")
     c.sessions = Dictionary(uniqueKeysWithValues: states.map { ($0.key, ReplayController.Session(json: $0.value, id: $0.key)) }); c.visibleIds = ["codex", "claude"]
     c.updateStatusIconSource(lead: c.sessions["codex"])
-    c.iconStyle = .pet; c.render(state: .tool, label: "Running cmd", startedAt: origin)
+    c.iconStyle = .pet; c.render(state: .tool, startedAt: origin)
     let pet = pixels(c.icon(for: .tool, frame: 0)).representation(using: .png, properties: [:])
     let originalPet = pixels(c.petIcon(source: c.sprite, state: .tool, frame: 0)).representation(using: .png, properties: [:])
     check(pet == originalPet && c.iconAnimationTimer == nil, "Pet rendering and frame behavior remain unchanged")
-    c.iconStyle = .default; c.render(state: .tool, label: "Running cmd", startedAt: origin)
+    c.iconStyle = .default; c.render(state: .tool, startedAt: origin)
     c.completionNotices.banner = CompletionNoticeBanner(sessionId: "claude", provider: "claude", name: "Claude completion", expiresAt: Date().timeIntervalSince1970 + 8, additionalCount: 1)
     check(c.completionNotices.banner!.label == "Claude completion +1" && c.completionNotices.banner!.iconTone == .green, "completion title has no checkmark and its notice tone is green")
     for (theme, name) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
@@ -237,7 +392,8 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     c.completionNotices.banner = nil; c.applyTitle()
     check(c.statusItem.button!.image !== banner && c.activeStartedAt == origin, "banner dismissal restores normal colored status and timer")
     c.iconAnimationTimer?.invalidate()
-    let report: [String: Any] = ["checks": checks, "badgeMeasurements": badgeMeasurements, "passed": !checks.contains { $0["passed"] as? Bool == false }]
+    let report: [String: Any] = ["checks": checks, "badgeMeasurements": badgeMeasurements,
+        "passed": !checks.contains { $0["passed"] as? Bool == false }]
     try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted,.sortedKeys]).write(to: URL(fileURLWithPath: directory + "/report.json"))
     if checks.contains(where: { $0["passed"] as? Bool == false }) { exit(1) }
  }
@@ -245,7 +401,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
 `;
 fs.writeFileSync(path.join(dir, "Replay.swift"), source);
 try {
-  const sources = ["ApplicationIconStore", "ApplicationStatusIconRenderer", "StatusBarIconRules", "StatusItemBitmapRenderer", "SessionMenuRules", "SessionStateRules", "TranscriptStateRules", "CompletionNoticeRules", "NotificationSoundRules"];
+  const sources = ["ApplicationIconStore", "ApplicationStatusIconRenderer", "StatusBarIconRules", "StatusItemBitmapRenderer", "SessionMenuRules", "SessionStateRules", "TranscriptStateRules", "StatusBarTitleRules", "CompletionNoticeRules", "NotificationSoundRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules"];
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), path.join(dir, "Replay.swift"), "-o", path.join(dir, "replay"), "-framework", "Cocoa"]);
   console.log(run(path.join(dir, "replay"), []));
 } finally { console.log("Report: " + path.join(dir, "report.json")); }

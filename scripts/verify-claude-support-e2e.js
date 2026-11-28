@@ -254,6 +254,7 @@ ${block("    struct Session {")}
     var claudeDeletedSessionIds: Set<String> = []
     var claudeMissingSince: [String: Double] = [:]
     var completionNotices = CompletionNoticeState()
+    var completionNoticeDuration = CompletionNoticeRules.bannerLifetime
     let completionUnreadStore = CompletionUnreadStore(path: ${JSON.stringify(path.join(dir, "unread-completions.json"))})
     var completionSoundObserver = CompletionSoundObserver()
     var notificationObservationStartedAt = Date().timeIntervalSince1970 - 600
@@ -422,8 +423,8 @@ ${functions.map(name => block("    func " + name)).join("\n")}
         check(controller.isDeletedThread(completed) && !controller.isDisplayableSession(completed), "deleted filename hides fork session by host UUID")
         check(controller.sessions[session.id] == nil && !FileManager.default.fileExists(atPath: controller.statePathForSession(session.id)),
               "deleted marker removes corresponding state file and in-memory session")
-        check(controller.playedSounds.isEmpty && controller.completionNotices.unread[session.id] == nil && controller.completionNotices.banner == existingBanner,
-              "deletion is silent and clears unread without cutting short an existing banner")
+        check(controller.playedSounds.isEmpty && controller.completionNotices.unread[session.id] == nil && controller.completionNotices.banner == nil,
+              "deletion is silent and removes unread and existing banner")
         check(controller.completionUnreadStore.load()[session.id] == nil, "deleted unread record is removed from persistence")
         NSWorkspace.shared.opened = []; controller.openSession(completed)
         check(NSWorkspace.shared.opened.isEmpty, "stale menu click cannot reopen deleted host")
@@ -488,7 +489,7 @@ ${functions.map(name => block("    func " + name)).join("\n")}
                 check(target.playedSounds.isEmpty && target.completionNotices.unread.count == 1 &&
                       target.completionNotices.unread[canonical]?.completedAt == observedAt + 1 &&
                       target.completionNotices.banner?.sessionId == canonical && target.completionNotices.banner?.expiresAt == observedAt + 16 &&
-                      target.completionNotices.banner?.additionalCount == 2, "migration preserves unread, banner lifetime and consumed completion identity")
+                      target.completionNotices.banner?.additionalCount == 0, "migration preserves unread, banner lifetime and consumed completion identity without phantom queue count")
             } else {
                 check(target.playedSounds == ["Glass"] && target.completionNotices.unread.count == 1 &&
                       target.completionNotices.banner?.sessionId == canonical && target.completionNotices.banner?.additionalCount == 0,
@@ -566,7 +567,7 @@ extension CompletionSoundObserver {
   const sourcePath = path.join(dir, "Replay.swift");
   fs.writeFileSync(sourcePath, source);
   const sources = ["SessionStateRules", "SessionVisibilityRules", "TranscriptStateRules", "TaskTimingStore",
-    "NotificationSoundRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "SessionMenuRules", "CompletionNoticeRules", "CompletionUnreadStore", "ClaudeSessionIdentityRules", "ClaudeSessionStateMigrator"].map(name => path.join(root, "Sources", name + ".swift"));
+    "NotificationSoundRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "SessionMenuRules", "StatusBarTitleRules", "CompletionNoticeRules", "CompletionUnreadStore", "ClaudeSessionIdentityRules", "ClaudeSessionStateMigrator"].map(name => path.join(root, "Sources", name + ".swift"));
   run("/usr/bin/swiftc", [...sources, sourcePath, "-o", path.join(dir, "native-replay")]);
   const native = cp.spawnSync(path.join(dir, "native-replay"), [], { env, encoding: "utf8", timeout: 30000 });
   if (fs.existsSync(path.join(dir, "native.json"))) report.native = JSON.parse(fs.readFileSync(path.join(dir, "native.json"))).results;

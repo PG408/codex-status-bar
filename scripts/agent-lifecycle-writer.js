@@ -152,6 +152,8 @@ function writeLifecycleState(payload) {
       started: restoring,
       startedAt: restoring && !needsInput ? main.startedAt : 0,
       ts: now,
+      lastPromptAt: Number(prev.lastPromptAt || 0),
+      attentionRequestedAt: needsInput ? Number(prev.attentionRequestedAt || 0) : 0,
       taskRecord,
       ...(restoring ? {
         statusFacts: {

@@ -15,7 +15,6 @@ struct SessionStateRuleInput {
 
 enum SessionStateRules {
     static let staleAfter: TimeInterval = 15 * 60
-    static let longRunningToolAfter: TimeInterval = 3 * 60
     static let sessionRetentionAfter: TimeInterval = 7 * 24 * 60 * 60
 
     static func shouldRestoreMainPresentation(
@@ -98,13 +97,11 @@ enum SessionStateRules {
         bundleIdentifier == "com.anthropic.claudefordesktop"
     }
 
-    static func shouldKeepRunning(codexRunning: Bool, claudeRunning: Bool, hasLiveSession: Bool) -> Bool {
-        codexRunning || claudeRunning || hasLiveSession
+    static func shouldKeepRunning(codexRunning: Bool, claudeRunning: Bool, hasLiveSession: Bool,
+                                  hasSessionShortcut: Bool = false) -> Bool {
+        codexRunning || claudeRunning || hasLiveSession || hasSessionShortcut
     }
 
-    static func isLongRunningTool(state: String, ts: Double, now: Double) -> Bool {
-        state == "tool" && ts > 0 && now - ts > longRunningToolAfter
-    }
 
     static func isDesktopHostCommand(_ command: String) -> Bool {
         command.contains("/Applications/Codex.app/") ||

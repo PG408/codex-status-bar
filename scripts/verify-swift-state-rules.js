@@ -240,18 +240,6 @@ struct VerifyStateRules {
         assertEqual(String(SessionStateRules.presentationPriority(for: "tool")), "1", "tool keeps ordinary active priority")
         assertEqual(String(SessionStateRules.presentationPriority(for: "waiting")), "0", "stale waiting remains resting priority")
 
-        assertBool(SessionStateRules.isLongRunningTool(
-            state: "tool",
-            ts: now - 181,
-            now: now
-        ), true, "long-running tool requests icon warning")
-
-        assertBool(SessionStateRules.isLongRunningTool(
-            state: "tool",
-            ts: now - 60,
-            now: now
-        ), false, "short tool does not request icon warning")
-
         assertEqual(SessionStateRules.effectiveState(SessionStateRuleInput(
             state: "thinking",
             startedAt: now - 181,
@@ -386,6 +374,7 @@ try {
   writeVerifier();
   cp.execFileSync("/usr/bin/swiftc", [
     path.join(repoRoot, "Sources", "NotificationSoundRules.swift"),
+    path.join(repoRoot, "Sources", "SessionMenuRules.swift"),
     path.join(repoRoot, "Sources", "SessionIndexStore.swift"),
     path.join(repoRoot, "Sources", "SessionVisibilityRules.swift"),
     path.join(repoRoot, "Sources", "TranscriptStateRules.swift"),

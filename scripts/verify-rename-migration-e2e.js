@@ -102,7 +102,7 @@ check("production native migration and menu rendering use only the temporary HOM
   }
   const menuFunctions = ["header(_", "menuSnapshots(_", "addSessionsSection(to", "visibleMenuSessions()", "isDisplayableSession(_", "isSuppressedSession(_",
     "refreshOpenMenuRows(codexRunning:", "configureSessionRow(_", "sessionName(for", "sessionTimer(for",
-    "surfaceTag(for", "isDesktopSession(_", "priority(of", "statusLabel(for", "presentationStartedAt(for", "normalizedStatusLabel(_"];
+    "surfaceTag(for", "isDesktopSession(_", "priority(of", "presentationStartedAt(for", "activateSession(_"];
   const source = `
 import AppKit
 import Foundation
@@ -126,7 +126,6 @@ ${block("    struct Session {")}
     let hideIdleAfter: Double = 3600
     var claudeThreadMetadata: [String: ClaudeSessionMetadata] = [:]
     var threadMetadata: [String: ThreadMetadata] = [:]
-    var v2SubagentPresentedSessionIds: Set<String> = []
     func refreshEffectiveSessionStates(codexRunning: Bool) {}
     var indexedSessionIds: Set<String> = []
     func isArchivedThread(_ session: Session) -> Bool { false }
@@ -217,7 +216,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
         let snapshots = objects.map { MenuSessionSnapshot(id: $0["sessionId"] as! String, project: $0["project"] as? String ?? "", state: $0["state"] as! String) }
         let sections = SessionMenuRules.sections(snapshots)
         check(SessionMenuRules.summary(snapshots) == "2 running · 2 needs you", "summary counts visible migrated sessions")
-        check(sections.first?.title == "Needs You" && sections.first?.ids.count == 2, "attention sessions pinned")
+        check(!sections.contains { $0.title == "Needs You" }, "attention sessions share fixed project sections")
         let orderedIds = sections.flatMap(\\.ids)
         check(orderedIds.count == Set(orderedIds).count && Set(orderedIds) == Set(snapshots.map(\\.id)), "sections contain each visible session exactly once")
         check(SessionMenuRules.summary([]) == "All idle" && SessionMenuRules.summary([MenuSessionSnapshot(id: "rest", project: "", state: "done")]) == "All idle", "empty and resting menus say All idle")
@@ -236,7 +235,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
         controller.statusMenu.addItem(NSMenuItem(title: "Keep options", action: nil, keyEquivalent: ""))
         check(controller.statusMenu.items.first?.title == "2 running · 2 needs you", "production menu puts summary first")
         let rowIds = controller.sessionMenuItems.map(\\.id)
-        check(Set(rowIds.prefix(2)) == Set(["permission", "claude-input"]), "production menu pins both attention rows first")
+        check(rowIds == SessionMenuRules.sections(controller.menuSnapshots(controller.visibleMenuSessions())).flatMap(\\.ids), "production rows follow prompt-ordered project groups")
         check(rowIds.count == Set(rowIds).count, "production menu does not duplicate pinned rows")
         controller.sessions["permission"]?.effectiveState = .idle
         controller.refreshOpenMenuRows(codexRunning: true)
@@ -270,7 +269,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
             canvas.appearance = NSAppearance(named: appearanceName)
             for (index, object) in previewObjects.enumerated() {
                 let state = object["state"] as! String, provider = object["provider"] as? String ?? "codex"
-                let status = SessionMenuRules.status(state: state, label: object["label"] as? String ?? "")
+                let status = SessionMenuRules.status(state: state)
                 let timer: String? = ["thinking", "tool", "compacting"].contains(state) ? "12m 34s" : nil
                 for selected in [false, true] {
                     let row = SessionRowView(id: "row", width: 360)
@@ -331,7 +330,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
   fs.writeFileSync(sourcePath, source);
   const sources = ["RuntimeEnvironment", "PreferenceMigrationRules", "PreferenceMigrator", "StateMigrationStore",
     "SessionStateRules", "TranscriptStateRules", "SessionMenuRules", "MenuViews", "ApplicationIconStore",
-    "TaskTimingStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "SessionVisibilityRules", "CompletionNoticeRules", "NotificationSoundRules", "ApplicationStatusIconRenderer"];
+    "TaskTimingStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "SessionVisibilityRules", "StatusBarTitleRules", "CompletionNoticeRules", "NotificationSoundRules", "ApplicationStatusIconRenderer"];
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), sourcePath,
     "-o", path.join(dir, "native-replay"), "-framework", "Cocoa"]);
   const native = cp.spawnSync(path.join(dir, "native-replay"), [], { env, encoding: "utf8", timeout: 60000 });

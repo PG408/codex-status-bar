@@ -170,7 +170,7 @@ struct CheckSound {
     }
 }
 `);
-cp.execFileSync("/usr/bin/swiftc", ["-O", path.join(root, "Sources", "NotificationSoundRules.swift"),
+cp.execFileSync("/usr/bin/swiftc", ["-O", path.join(root, "Sources", "SessionMenuRules.swift"), path.join(root, "Sources", "NotificationSoundRules.swift"),
   path.join(root, "Sources", "TaskTimingStore.swift"), source, "-o", binary]);
 cp.execFileSync(binary, [], { stdio: "inherit", timeout: 60000 });
 const report = JSON.parse(fs.readFileSync(path.join(dir, "report.json"), "utf8"));

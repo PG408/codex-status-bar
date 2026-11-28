@@ -6,6 +6,8 @@ struct MenuSessionSnapshot {
     let state: String
     var unread = false
     var directory = ""
+    var lastPromptAt: Double = 0
+    var timestamp: Double = 0
 }
 
 struct MenuSessionSection: Equatable {
@@ -15,12 +17,33 @@ struct MenuSessionSection: Equatable {
 
 struct SessionRowStatus: Equatable {
     enum Tone: String { case red, orange, blue, green, none }
-    let text: String
-    let tone: Tone
+    enum Kind: String { case running = "Running", needsAuth = "Needs auth", needsInput = "Needs input", done = "Done", idle = "Idle" }
+    let kind: Kind
+    var text: String { kind.rawValue }
+    var tone: Tone {
+        switch kind {
+        case .running: return .blue
+        case .needsAuth: return .red
+        case .needsInput: return .orange
+        case .done: return .green
+        case .idle: return .none
+        }
+    }
 }
 
 enum SessionMenuRules {
-    static func needsYou(_ state: String) -> Bool { ["permission", "needs_input"].contains(state) }
+    static func promptTime(_ lastPromptAt: Double, timestamp: Double) -> Double {
+        lastPromptAt.isFinite && lastPromptAt > 0 ? lastPromptAt : (timestamp.isFinite ? timestamp : 0)
+    }
+
+    static func attentionSymbol(state: String) -> String? {
+        switch status(state: state).kind {
+        case .needsAuth: return "hand.raised.fill"
+        case .needsInput: return "questionmark.bubble.fill"
+        default: return nil
+        }
+    }
+    static func needsYou(_ state: String) -> Bool { [.needsAuth, .needsInput].contains(status(state: state).kind) }
 
     static func normalizedDirectory(_ value: String) -> String? {
         let path = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -41,9 +64,10 @@ enum SessionMenuRules {
     }
 
     static func summary(_ sessions: [MenuSessionSnapshot]) -> String {
-        let attention = sessions.filter { needsYou($0.state) }.count
-        let running = sessions.filter { ["thinking", "tool", "compacting"].contains($0.state) }.count
-        let unread = sessions.filter(\.unread).count
+        let states = sessions.map { status(state: $0.state, unread: $0.unread).kind }
+        let attention = states.filter { [.needsAuth, .needsInput].contains($0) }.count
+        let running = states.filter { $0 == .running }.count
+        let unread = states.filter { $0 == .done }.count
         if attention == 0 && running == 0 && unread == 0 { return "All idle" }
         return [running > 0 ? "\(running) running" : nil, attention > 0 ? "\(attention) needs you" : nil,
                 unread > 0 ? "\(unread) done" : nil]
@@ -52,9 +76,10 @@ enum SessionMenuRules {
 
     static func sections(_ sessions: [MenuSessionSnapshot]) -> [MenuSessionSection] {
         var result: [MenuSessionSection] = []
-        let attention = sessions.filter { needsYou($0.state) }.map(\.id)
-        if !attention.isEmpty { result.append(MenuSessionSection(title: "Needs You", ids: attention)) }
-        let grouped = sessions.filter { !needsYou($0.state) }
+        let grouped = sessions.sorted {
+            let a = promptTime($0.lastPromptAt, timestamp: $0.timestamp), b = promptTime($1.lastPromptAt, timestamp: $1.timestamp)
+            return a == b ? $0.id < $1.id : a > b
+        }
         let directories = Set(grouped.compactMap { normalizedDirectory($0.directory) })
         var order: [String] = []
         var projects: [String: [String]] = [:]
@@ -79,17 +104,13 @@ enum SessionMenuRules {
         return result
     }
 
-    static func status(state: String, label: String, unread: Bool = false) -> SessionRowStatus {
-        let text = label.trimmingCharacters(in: .whitespacesAndNewlines)
+    static func status(state: String, unread: Bool = false) -> SessionRowStatus {
         switch state {
-        case "permission": return SessionRowStatus(text: text.isEmpty ? "Awaiting permission" : text, tone: .red)
-        case "needs_input": return SessionRowStatus(text: text.isEmpty ? "Needs input" : text, tone: .orange)
-        case "done": return SessionRowStatus(text: "Done", tone: unread ? .green : .none)
-        case "idle": return SessionRowStatus(text: unread ? "Done" : "Idle", tone: unread ? .green : .none)
-        case "waiting": return SessionRowStatus(text: text.isEmpty ? "Waiting" : text, tone: .none)
-        default:
-            let fallback = state == "tool" ? "Using tool" : state == "compacting" ? "Compacting" : state == "subagent" ? "Subagent" : "Thinking"
-            return SessionRowStatus(text: text.isEmpty ? fallback : text, tone: .blue)
+        case "thinking", "tool", "compacting", "subagent": return SessionRowStatus(kind: .running)
+        case "permission": return SessionRowStatus(kind: .needsAuth)
+        case "needs_input": return SessionRowStatus(kind: .needsInput)
+        case "done": return SessionRowStatus(kind: unread ? .done : .idle)
+        default: return SessionRowStatus(kind: .idle)
         }
     }
 

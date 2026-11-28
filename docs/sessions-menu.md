@@ -20,8 +20,8 @@ The menu keeps the session list prominent and groups secondary choices into nati
 
 - `Sessions`: Codex and Claude desktop Code sessions from `state.d`.
 - Top summary: visible running, attention and unread completion counts, for example `1 running · 2 done`; otherwise `All idle`.
-- `Needs You`: visible permission and input requests, excluded from the project groups below.
-- Direct options: timer, status text, notification sounds, and `Hide Idle Sessions`.
+- All visible sessions share project groups, including permission and input requests. There is no separate `Needs You` section.
+- Direct options: timer, status text, session name, notification sounds, completion notice duration, session shortcut, and `Hide Idle Sessions`.
 - `Appearance`: Default follows the lead provider; installed Codex Pets remain available.
 - `Diagnostics`: reveals the state directory or resets status.
 - `About Agent Status Bar...`: opens the standard macOS About panel with version information.
@@ -37,8 +37,8 @@ a group when a fixed directory is available.
 Among visible sessions participating in project groups, descendant directories
 merge into the outermost visible directory. Matching respects path components:
 `/a/b/c` is inside `/a/b`, while `/a/bc` is not. Group titles use the outer
-directory's basename. Hidden outer sessions and sessions shown only in
-`Needs You` do not create project groups or absorb children. Independent paths
+directory's basename. Hidden outer sessions do not create project groups or
+absorb children. Attention sessions participate normally. Independent paths
 with the same basename remain independent groups. This affects display grouping
 only; session identities, lead selection and unread records are unchanged.
 `node scripts/verify-project-grouping-e2e.js` replays writers, temporary desktop
@@ -46,6 +46,12 @@ metadata, read-only SQLite lookups and production menu snapshot/grouping rules;
 reports are saved under `.tmp/project-grouping-e2e/`.
 
 ## Session Rows
+
+Rows sort by the latest main-thread `UserPromptSubmit` time (`lastPromptAt`),
+newest first, with `ts` as the fallback for old records. Tool and lifecycle events
+preserve this timestamp. Project groups sort by their newest member's Prompt
+and retain the fixed-directory and nested merging rules above. State priority
+continues to select the ordinary menu bar lead, independently of list order.
 
 The Sessions section groups rows by the directory rules above, falling back to `project` or `Other`. Each group header is a small secondary label aligned with the session title column and shows the number of visible sessions in that group.
 
@@ -58,6 +64,7 @@ Each session row is a custom AppKit view with:
 - a cached 16pt source application icon read at runtime from the installed app, falling back to `Cx` / `Cl`
 - a small status dot over the source icon's bottom-right corner: permission red, input orange, running work blue, completed and unread green; read completions and idle have no dot
 - bold titles for unread completions
+- a red `hand.raised.fill` after permission titles, or orange `questionmark.bubble.fill` after input titles; selected rows retain the color with a white halo
 - a small `CLI` label only for terminal Codex sessions; desktop rows have no surface badge
 
 Rows are 24pt high and use one line: source icon, title, optional CLI label,
@@ -65,9 +72,15 @@ then a right-aligned timer. Long titles truncate before the label or timer.
 Dots retain their blue/red/orange/green status color when the row is selected.
 Their 1.5pt ring becomes white on the blue selection background. Unselected rows
 keep the appearance-aware menu background ring. Menu bar dots are unchanged. Running
-work includes thinking, tools, compaction and subagents. Waiting and idle have
-no dot. The row tooltip exposes the full status, such as `Running cmd` or
-`Awaiting permission`; accessibility also includes the status and timer.
+work includes thinking, tools, compaction and subagents. `SessionMenuRules.status`
+maps all four to `Running` (blue), permission including Guardian/subagent requests
+to `Needs auth` (red), input requests to `Needs input` (orange), and unread `done`
+to `Done` (green). Idle, read done and stale waiting all display `Idle` without a
+dot; interrupted/failed turns already recovered to idle follow the same rule.
+The row tooltip, accessibility, status text and menu bar use this same mapping.
+Detailed tool labels remain in state records and are not rendered. Running dots
+always breathe gently, with no duration-based fast flashing. Accessibility also
+includes the timer. Resting icon-only layout and timer visibility stay unchanged.
 Source images are not bundled as new assets. Hover uses selected menu text
 color in light and dark appearances. Open menus
 refresh summary counts and rebuild sections when attention states change.
@@ -103,7 +116,7 @@ CLI identity differs. A matching deleted marker removes the session from the
 menu, lead selection and its state file, clears its unread record, and
 cannot produce a completion sound or new unread record. A stale menu click
 rechecks metadata and does not open a deleted host. An already visible completion
-banner retains its eight-second lifetime.
+banner is removed as well, without a sound or new unread record.
 
 Missing metadata alone is not deletion. With readable metadata directories,
 absence of both names starts a continuous ten-minute observation. Only after
@@ -169,24 +182,58 @@ Muted sound does not suppress the visual notice. Interrupted turns, StopFailure,
 cleanup without normal completion, startup history and repeated observations
 do not create notices or unread records.
 
-For about eight seconds the menu bar shows the completed session's application
-icon and `<session name>`, without a checkmark prefix. Its icon carries a static
-green completion dot, using the same green and geometry as unread menu rows.
-This temporary dot does not change persisted read/unread decisions. Names
-truncate at about 20 Unicode characters.
-Successive completions replace the notice with the latest one and add `+1`,
-`+2`, etc., and restart the eight-second lifetime. An active notice has the
-highest menu bar priority: same-session new turns, subagent work, other running
-sessions and permission/input requests cannot preempt it. Only clicking the
-noticed session row or expiry dismisses it. Read signals, unread cleanup and
-session removal do not end an already displayed notice. Notification sounds
-still follow current state transitions immediately while the notice is visible.
-After expiry the current lead session is rendered normally, with permission
-and input requests taking their usual priority, even if timers and status text
-are disabled.
+Menu bar notices override ordinary status text and timers. Names use the same
+20-character Unicode truncation, with `…` for longer names.
+
+Permission and input requests display the source icon with a red or orange dot,
+then `<name> · Needs auth` or `<name> · Needs input`. They remain until the
+session leaves that state. The earliest outstanding request is shown; `+N`
+counts the others. Later tool events do not reorder outstanding requests.
+Resolving one reveals the next. Opening a session alone does not resolve its
+request. State notification sounds still occur immediately.
+
+Completions show a static green dot and the oldest unread completed session's
+name. `+N` counts the other queued unread completions. `Completion Notice Duration`
+offers 10 seconds, 30 seconds, 1 minute (default), 3 minutes and 5 minutes; the
+checked preference persists. Changes apply to the next notice and do not reset
+the currently displayed item's timer.
+
+Menu row activation, notice left-click and the shortcut share the same read-and-open
+path. Opening the displayed completion marks it read, removes it from the queue
+and immediately starts the next item with a fresh lifetime. External reads,
+deletion and archival remove queue entries too. A new turn clears unread and
+removes that entry; an already displayed completion remains until its original
+deadline so the new turn does not preempt it. New completions join the queue
+without replacing its head or resetting its timer. At expiry, presentation stops
+without automatic rotation. Its unread green dot remains and the shortcut can
+still find it. Restart restores unread records without replaying old notices.
+
+Priority is attention notice, completion notice, ordinary lead rendering.
+Attention interrupts a completion. When attention clears, an unexpired completion
+resumes with its original deadline; interruption time still counts. An expired
+completion does not resume automatically.
+
+Ordinary left-click on any displayed notice opens that notice's session. Without
+a notice it opens the menu. Right-click, Control-click and Option-click always
+open the menu. The displayed queue head remains the target when it has `+N`.
+
+`Set Shortcut…` records or clears a global session shortcut, default `⌃⌥⌘J`.
+A press opens the visible notice, otherwise the oldest unread completion,
+otherwise the menu. Carbon `RegisterEventHotKey` requires no Accessibility
+permission. Conflicts produce a menu warning rather than a crash. In the
+recording panel, Escape cancels; Delete or Clear Shortcut clears. This preference
+is separate from the removed Codex visibility shortcut. A successfully registered
+shortcut keeps the application running even without live agent applications.
+
+`Show Session Name`, beside `Show Status Text`, defaults off and persists.
+Ordinary rendering shows names only for a visible running lead (thinking, tool,
+compacting, including subagent work). Idle, done and waiting show only the icon.
+Running layout is icon, enabled name, status text and timer, with existing gaps
+and no reserved space for disabled segments. The tooltip retains the full name.
+Both notice types always display their names independently of these switches.
 
 Normal completion marks a row unread: a green dot and bold title. A read done
-row has no dot, with `Done` still available in its tooltip. Summary `done`
+row has no dot and its tooltip says `Idle`. Summary `done`
 counts only visible unread rows, not every resting/done session. Unread records
 are stored in `~/.agent-status-bar/unread-completions.json`, outside `state.d/`,
 and survive restart; temporary notices are not replayed after restart.

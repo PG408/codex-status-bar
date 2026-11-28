@@ -3,8 +3,9 @@ const assert = require("assert/strict");
 const cp = require("child_process");
 const fs = require("fs");
 const path = require("path");
-// 失败方式：新轮次清未读时误删提示，权限/输入或其他运行抢占，声音被延迟；
-// 重复观察延长 8 秒，新完成未续时/累加，点击其他行误撤提示，到期未恢复当前状态。
+// 失败方式：提示饥饿或重复排队、权限解除不续接、抢占延长到期、到期自动轮换、
+// 外部已读/归档/删除残留、跳转未清读、快捷键误开菜单或抢占失败崩溃、偏好污染真实 HOME。
+// 点击风险：跳到主会话而非最新完成、未清未读/提示、到期或右键/Option 仍被拦截。
 // 全部存储显式指向临时目录，回放生产写入器、规则和绘制方法。
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, ".tmp", "completion-notices-e2e");
@@ -44,8 +45,8 @@ for (const id of ids) {
   if (!claude) fs.writeFileSync(transcript, JSON.stringify({ timestamp: new Date(now * 1000).toISOString(),
     type: "event_msg", payload: { type: "task_started", turn_id: "turn-1", started_at: now - 1 } }) + "\n");
   hook("UserPromptSubmit");
-  if (!claude) fs.appendFileSync(transcript, JSON.stringify({ timestamp: new Date((now + 0.1) * 1000).toISOString(), type: "event_msg",
-    payload: { type: id === "interrupted" ? "turn_aborted" : "task_complete", turn_id: "turn-1", completed_at: now + 0.1 } }) + "\n");
+  if (!claude) fs.appendFileSync(transcript, JSON.stringify({ timestamp: new Date().toISOString(), type: "event_msg",
+    payload: { type: id === "interrupted" ? "turn_aborted" : "task_complete", turn_id: "turn-1", completed_at: Date.now() / 1000 } }) + "\n");
   hook(id === "failed" ? "StopFailure" : id === "cleanup" ? "SessionEnd" : "Stop");
   states[id] = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", claude ? "claude-" + host + ".json" : id + ".json")));
 }
@@ -67,10 +68,26 @@ const methods = ["notificationSnapshots()", "completionTimestamp(for", "playComp
   "transcriptTerminalState(\n", "transcriptTail(ofFileAt", "applyTitle()", "applyCompletionBanner(_", "applyAccessibility(to",
   "refreshClaudeSessionMetadata(", "isDisappearedClaudeSession(_", "removeDeletedSessions()", "removeDeadSession(_", "statePathForSession(_", "isDeletedThread(_",
   "statusTitleLayout(label:", "statusTitleFont()", "statusTitleAttributes()", "measuredTextWidth(_",
-  "render(state:", "playSoundIfNeeded(for"];
+  "render(state:", "playSoundIfNeeded(for", "activateSession(_", "handleCompletionNoticeClick(", "isArchivedThread(_", "performSessionShortcut()", "addShortcutMenu(to"];
 const source = `
 import AppKit
 import SQLite3
+import Carbon
+final class UserDefaults {
+    static let standard = UserDefaults()
+    let path = ${JSON.stringify(path.join(dir, "preferences.plist"))}
+    func values() -> [String: Any] {
+        guard let data = FileManager.default.contents(atPath: path) else { return [:] }
+        return (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] ?? [:]
+    }
+    func object(forKey key: String) -> Any? { values()[key] }
+    func bool(forKey key: String) -> Bool { values()[key] as? Bool ?? false }
+    func double(forKey key: String) -> Double { (values()[key] as? NSNumber)?.doubleValue ?? 0 }
+    func string(forKey key: String) -> String? { values()[key] as? String }
+    func set(_ value: Any, forKey key: String) { var v = values(); v[key] = value; write(v) }
+    func removeObject(forKey key: String) { var v = values(); v.removeValue(forKey: key); write(v) }
+    func write(_ value: [String: Any]) { try! PropertyListSerialization.data(fromPropertyList: value, format: .binary, options: 0).write(to: URL(fileURLWithPath: path), options: .atomic) }
+}
 struct FrontmostApplication { let bundleIdentifier: String }
 final class Workspace { var frontmostApplication: FrontmostApplication? }
 enum NSWorkspace { static let shared = Workspace() }
@@ -78,7 +95,11 @@ final class RowPreviewCanvas: NSView {
     override func draw(_ rect: NSRect) { NSColor.windowBackgroundColor.setFill(); rect.fill() }
 }
 typealias NSStatusBarButton = NSButton
-final class TestStatusItem { let button: NSButton? = NSButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24)); var length: CGFloat = 24 }
+final class TestButton: NSButton {
+    var menuOpens = 0
+    override func performClick(_ sender: Any?) { menuOpens += 1 }
+}
+final class TestStatusItem { let button: TestButton? = TestButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24)); var length: CGFloat = 24 }
 final class TestIcons {
     func image(provider: String) -> NSImage? {
         NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
@@ -86,13 +107,17 @@ final class TestIcons {
         }
     }
 }
-final class ReplayController {
+final class ReplayController: NSObject {
 ${block("    enum State:")}
 ${block("    enum IconStyle:")}
 ${block("    struct Session {")}
 ${block("    struct StatusTitleLayout {")}
     var sessions: [String: Session] = [:]
     var completionNotices = CompletionNoticeState()
+    var completionNoticeDuration = CompletionNoticeRules.bannerLifetime
+    var globalShortcut: GlobalShortcutDefinition? = GlobalShortcutRules.defaultShortcut
+    var shortcutRegistered = true
+    @objc func setSessionShortcut() {}
     var completionSoundObserver = CompletionSoundObserver()
     let notificationObservationStartedAt: Double = ${now - 10}
     let taskTimingStore = TaskTimingStore()
@@ -112,14 +137,18 @@ ${block("    struct StatusTitleLayout {")}
     var lastSoundState: State = .idle
     var sounds: [String] = []
     let statusItem = TestStatusItem()
+    let statusMenu = NSMenu()
+    var openedSessionIds: [String] = []
+    func openSession(_ session: Session) { openedSessionIds.append(session.id) }
     let applicationIcons = TestIcons()
     let statusBitmapRenderer = StatusItemBitmapRenderer()
     var activeState: State = .done
     var activeProvider = "codex"
+    var activeSessionId: String?
+    var activeHasVisibleSession = false
+    var showSessionName = false
     var defaultIconTone: SessionRowStatus.Tone { .none }
-    var activeLabel = ""
     var activeStartedAt: Double = 0
-    var activeIconWarning = false
     var frameIndex = 0
     var iconStyle: IconStyle = .default
     var selectedPetId = ""
@@ -138,6 +167,7 @@ ${block("    struct StatusTitleLayout {")}
     func isSuppressedSession(_ session: Session) -> Bool { false }
     func isDesktopSession(_ session: Session) -> Bool { session.entrypoint != "cli" }
 ${methods.map(name => block("    func " + name)).join("\n")}
+${block("func chooseCompletionNoticeDuration(_")}
 }
 @main struct Replay {
  static func main() throws {
@@ -155,7 +185,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     c.playCompletionSoundIfNeeded()
     check(Set(c.completionNotices.unread.keys) == Set(["codex", "claude", "cli"]), "real writers authorize only normal completion; interruption failure and cleanup stay read")
     check(c.sounds.isEmpty && c.completionNotices.banner != nil, "muted sounds retain the visual completion notice")
-    check(c.completionNotices.banner?.additionalCount == 2 && c.completionNotices.banner!.label.contains("+2"), "multiple completions coalesce into latest plus count")
+    check(c.completionNotices.banner?.sessionId == "codex" && c.completionNotices.banner?.additionalCount == 2 && c.completionNotices.banner!.label.contains("+2"), "real completions queue oldest first plus remaining count")
     let received = c.completionNotices
     let bannerName = received.banner!.name
     let truncatedName = bannerName.count > 20 ? String(bannerName.prefix(19)) + "…" : bannerName
@@ -164,15 +194,6 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     check(c.statusItem.length > 24 && c.statusItem.button?.image != nil && c.statusItem.button?.toolTip?.hasSuffix("Done") == true,
           "production bitmap renders source icon and completed name even with text and timer disabled")
     try c.statusItem.button!.image!.tiffRepresentation!.write(to: URL(fileURLWithPath: directory + "/completion-banner.tiff"))
-    var attention = c.sessions["codex"]!
-    attention.effectiveState = .permission
-    c.sessions["attention"] = attention
-    c.normalRendered = false; c.applyTitle()
-    check(!c.normalRendered && c.statusItem.button?.toolTip?.hasSuffix(" — Done") == true, "production title renderer keeps banner above permission")
-    c.sessions["attention"]?.effectiveState = .needsInput
-    c.normalRendered = false; c.applyTitle()
-    check(!c.normalRendered && c.statusItem.button?.toolTip?.hasSuffix(" — Done") == true, "production title renderer keeps banner above input")
-    c.sessions["attention"] = nil
     c.completionNotices.banner = CompletionNoticeBanner(sessionId: "codex", provider: "codex", name: "Expired", expiresAt: 1, additionalCount: 0)
     c.normalRendered = false; c.applyTitle()
     check(c.normalRendered, "production title renderer restores normal output after expiry")
@@ -180,74 +201,140 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     c.playNotificationSounds = true
     c.playCompletionSoundIfNeeded()
     check(c.sounds.isEmpty && c.completionNotices == received, "same turn is consumed once even after unmuting")
-    let bannerTime = received.banner!.expiresAt - 8
-    check(CompletionNoticeRules.visibleBanner(received, now: bannerTime + 7.9) != nil, "banner survives for eight seconds")
-    check(CompletionNoticeRules.visibleBanner(received, now: bannerTime + 8) == nil, "expired banner restores normal rendering independent of timers")
-    check(received.banner!.label.count < 30, "long Unicode completion name is truncated")
+    let bannerTime = received.banner!.expiresAt - 60
+    check(CompletionNoticeRules.visibleBanner(received, now: bannerTime + 59.9) != nil &&
+          CompletionNoticeRules.visibleBanner(received, now: bannerTime + 60) == nil, "default completion lifetime is sixty seconds")
     let restarted = controller(["codex", "claude", "cli"])
     restarted.completionNotices.unread = restarted.completionUnreadStore.load()
     restarted.updateCompletionNotices()
-    check(restarted.completionNotices.unread == received.unread && restarted.completionNotices.banner == nil, "unread survives real file reload without replaying a banner")
-    restarted.markCompletionRead("cli")
-    check(restarted.completionNotices.unread["cli"] == nil && restarted.completionUnreadStore.load()["cli"] == nil, "production menu click clears persisted unread")
-    let bannerId = received.banner!.sessionId
-    let otherId = bannerId == "codex" ? "claude" : "codex"
-    for (state, label): (ReplayController.State, String) in [(.thinking,"Thinking"),(.tool,"Running cmd"),(.compacting,"Compacting"),(.thinking,"Subagent")] {
-        let running = controller(["codex", "claude", "cli"])
-        running.completionNotices = received
-        running.sessions[bannerId]?.notificationTurnId = "next-turn"
-        running.sessions[bannerId]?.mainState = state
-        running.sessions[bannerId]?.effectiveState = state
-        running.updateCompletionNotices(now: bannerTime + 2)
-        running.render(state: state, label: label, startedAt: bannerTime + 2)
-        check(running.completionNotices.banner == received.banner && running.statusItem.button!.toolTip == received.banner!.name + " — Done",
-              "same-session " + label + " keeps original banner and expiry")
-        check(running.completionNotices.unread[bannerId] == nil && running.completionUnreadStore.load()[bannerId] == nil,
-              "same-session " + label + " still clears persisted unread immediately")
+    check(restarted.completionNotices.unread == received.unread && restarted.completionNotices.banner == nil, "unread survives file reload without replaying history")
+    let choices = controller(["codex", "claude", "cli"])
+    check(CompletionNoticeRules.duration(0) == 60 && CompletionNoticeRules.duration(.nan) == 60, "missing or invalid duration defaults to one minute")
+    for seconds in CompletionNoticeRules.durationOptions {
+        let menu = NSMenuItem(); menu.representedObject = seconds
+        choices.chooseCompletionNoticeDuration(menu)
+        let stored = CompletionNoticeRules.duration(UserDefaults().double(forKey: "completionNoticeDuration"))
+        choices.completionNotices = CompletionNoticeState()
+        choices.updateCompletionNotices(newKeys: [NotificationSoundRules.completionKey(sessionId: "codex", turnId: choices.sessions["codex"]!.notificationTurnId)], now: bannerTime)
+        check(stored == seconds && choices.completionNotices.banner?.expiresAt == bannerTime + seconds,
+              "production duration menu persists and applies \\(Int(seconds)) seconds")
     }
-    for (state, label): (ReplayController.State, String) in [(.thinking,"Thinking"),(.tool,"Running cmd"),(.compacting,"Compacting"),(.permission,"Awaiting permission"),(.needsInput,"Needs input")] {
-        let waiting = controller(["codex", "claude", "cli"])
-        waiting.completionNotices = received
-        waiting.playNotificationSounds = true; waiting.showStatusText = true
-        waiting.sessions[otherId]?.mainState = state
-        waiting.sessions[otherId]?.effectiveState = state
-        waiting.updateCompletionNotices(now: bannerTime + 7.9)
-        waiting.render(state: state, label: label, startedAt: bannerTime + 1)
-        let bannerImage = waiting.statusItem.button!.image!
-        check(waiting.completionNotices.banner == received.banner && waiting.statusItem.button!.toolTip == received.banner!.name + " — Done",
-              "other-session " + label + " cannot preempt banner before expiry")
-        check(waiting.sounds == (state == .permission ? ["Ping"] : []), label + " retains immediate existing sound behavior during banner")
-        waiting.updateCompletionNotices(now: bannerTime + 8)
-        waiting.render(state: state, label: label, startedAt: bannerTime + 1)
-        check(waiting.completionNotices.banner == nil && waiting.statusItem.button!.toolTip == "Agent Status Bar" &&
-              waiting.statusItem.button!.image !== bannerImage && waiting.activeState == state &&
-              waiting.statusItem.length == waiting.statusTitleLayout(label: label, timer: "").itemWidth,
-              "expiry restores current " + label + " rendering without another sound")
-        check(waiting.sounds == (state == .permission ? ["Ping"] : []), label + " is not replayed after banner expiry")
+    let resetDuration = NSMenuItem(); resetDuration.representedObject = 60.0; choices.chooseCompletionNoticeDuration(resetDuration)
+    let clicked = controller(["codex", "claude", "cli"]); clicked.completionNotices = received
+    check(!clicked.handleCompletionNoticeClick(isRightClick: true, optionPressed: false, now: bannerTime + 1) &&
+          !clicked.handleCompletionNoticeClick(isRightClick: false, optionPressed: true, now: bannerTime + 1) && clicked.completionNotices == received,
+          "right and Option clicks always pass through to native menu without clearing unread")
+    check(clicked.handleCompletionNoticeClick(isRightClick: false, optionPressed: false, now: bannerTime + 1) &&
+          clicked.openedSessionIds == ["codex"] && clicked.completionNotices.unread["codex"] == nil && clicked.completionUnreadStore.load()["codex"] == nil &&
+          clicked.completionNotices.banner?.sessionId == "claude" && clicked.completionNotices.banner?.additionalCount == 1,
+          "banner click opens FIFO head through shared row action, persists read and immediately advances")
+    clicked.activateSession("claude")
+    check(clicked.completionNotices.banner?.sessionId == "cli" && clicked.completionNotices.banner?.additionalCount == 0,
+          "menu row activation also advances and restarts completion lifetime")
+    clicked.performSessionShortcut()
+    check(clicked.openedSessionIds == ["codex", "claude", "cli"] && clicked.completionNotices.unread.isEmpty && clicked.completionNotices.banner == nil,
+          "global shortcut follows displayed completion and empties queue through same activation")
+    clicked.performSessionShortcut()
+    check(clicked.statusItem.button!.menuOpens == 1 &&
+          !clicked.handleCompletionNoticeClick(isRightClick: false, optionPressed: false, now: bannerTime + 2),
+          "no notice and no unread makes shortcut open menu; ordinary click also passes through")
+    let expired = controller(["codex", "claude", "cli"]); expired.completionNotices = received
+    expired.updateCompletionNotices(now: bannerTime + 60)
+    check(expired.completionNotices.banner == nil && expired.completionNotices.unread.count == 3 &&
+          !expired.handleCompletionNoticeClick(isRightClick: false, optionPressed: false, now: bannerTime + 60),
+          "timeout stops display without rotating or marking read; clicks revert to menu")
+    expired.updateCompletionNotices(now: bannerTime + 61)
+    check(expired.completionNotices.banner == nil, "ordinary polls never rotate after expiry")
+    expired.performSessionShortcut()
+    check(expired.openedSessionIds == ["codex"] && expired.completionNotices.banner?.sessionId == "claude",
+          "shortcut finds oldest unread after timeout and advances to next completion")
+    let external = controller(["codex", "claude", "cli"]); external.completionNotices = received
+    external.codexReadThreadIds = ["codex"]; external.updateCompletionNotices(now: bannerTime + 3)
+    check(external.completionNotices.banner?.sessionId == "claude" && external.completionNotices.banner?.expiresAt == bannerTime + 63,
+          "external read removes current head and starts next with a fresh lifetime")
+    external.threadMetadata["cli"] = ThreadMetadata(id: "cli", archived: true, archivedAt: bannerTime)
+    external.updateCompletionNotices(now: bannerTime + 4)
+    check(external.completionNotices.unread["cli"] == nil && external.completionNotices.banner?.additionalCount == 0, "archived completion leaves queue and count")
+    external.sessions.removeValue(forKey: "claude"); external.updateCompletionNotices(now: bannerTime + 5)
+    check(external.completionNotices.banner == nil && external.completionNotices.unread.isEmpty, "deleted completion leaves queue and banner silently")
+    let busy = controller(["codex", "claude", "cli"]); busy.completionNotices = received
+    busy.sessions["claude"]?.effectiveState = .permission; busy.sessions["claude"]?.ts = bannerTime + 2
+    busy.updateCompletionNotices(now: bannerTime + 2)
+    busy.render(state: .permission, startedAt: 0)
+    let permission = CompletionNoticeRules.visibleBanner(busy.completionNotices, now: bannerTime + 2)!
+    check(permission.sessionId == "claude" && permission.label.hasSuffix(" · Needs auth") && permission.iconTone == .red && busy.sounds.isEmpty,
+          "attention overrides completion with shared red icon, truncated name and Needs auth")
+    busy.playNotificationSounds = true; busy.lastSoundState = .idle
+    busy.render(state: .permission, startedAt: 0)
+    check(busy.sounds == ["Ping"], "permission sound remains immediate while completion is suspended")
+    busy.sessions["cli"]?.effectiveState = .needsInput; busy.sessions["cli"]?.ts = bannerTime + 3
+    busy.updateCompletionNotices(now: bannerTime + 3)
+    let firstRequest = CompletionNoticeRules.visibleBanner(busy.completionNotices, now: bannerTime + 3)!
+    check(firstRequest.sessionId == "claude" && firstRequest.additionalCount == 1 && firstRequest.label.hasSuffix("Needs auth +1"), "oldest attention request wins with remaining +N")
+    busy.sessions["claude"]?.ts = bannerTime + 40; busy.updateCompletionNotices(now: bannerTime + 40)
+    check(CompletionNoticeRules.visibleBanner(busy.completionNotices, now: bannerTime + 40)?.sessionId == "claude", "later events cannot reorder an outstanding request")
+    busy.performSessionShortcut()
+    check(busy.openedSessionIds == ["claude"] && CompletionNoticeRules.visibleBanner(busy.completionNotices, now: bannerTime + 40)?.kind == "permission",
+          "shortcut targets visible attention; merely opening it does not resolve permission")
+    busy.sessions["claude"]?.effectiveState = .thinking; busy.updateCompletionNotices(now: bannerTime + 41)
+    let input = CompletionNoticeRules.visibleBanner(busy.completionNotices, now: bannerTime + 41)!
+    check(input.sessionId == "cli" && input.label.hasSuffix(" · Needs input") && input.iconTone == .orange && input.additionalCount == 0,
+          "resolving permission immediately displays next input request with orange tone")
+    check(busy.handleCompletionNoticeClick(isRightClick: false, optionPressed: false, now: bannerTime + 41) && busy.openedSessionIds.last == "cli", "left click also jumps directly to attention target")
+    busy.sessions["cli"]?.effectiveState = .thinking; busy.updateCompletionNotices(now: bannerTime + 42)
+    check(CompletionNoticeRules.visibleBanner(busy.completionNotices, now: bannerTime + 42)?.sessionId == "codex" && busy.completionNotices.banner?.expiresAt == received.banner!.expiresAt,
+          "finishing requests resumes suspended completion without extending deadline")
+    let overdue = controller(["codex", "claude", "cli"]); overdue.completionNotices = received
+    overdue.sessions["cli"]?.effectiveState = .needsInput; overdue.updateCompletionNotices(now: bannerTime + 5)
+    overdue.updateCompletionNotices(now: bannerTime + 90)
+    check(CompletionNoticeRules.visibleBanner(overdue.completionNotices, now: bannerTime + 90)?.kind == "needs_input" && overdue.completionNotices.banner == nil,
+          "attention never times out and completion expires while interrupted")
+    overdue.sessions["cli"]?.effectiveState = .thinking; overdue.updateCompletionNotices(now: bannerTime + 91)
+    check(CompletionNoticeRules.visibleBanner(overdue.completionNotices, now: bannerTime + 91) == nil, "expired interrupted completion does not resume or rotate")
+    let running = controller(["codex", "claude", "cli"]); running.completionNotices = received
+    running.sessions["codex"]?.mainState = .thinking; running.sessions["codex"]?.effectiveState = .thinking
+    running.sessions["codex"]?.notificationTurnId = "new-turn"
+    running.updateCompletionNotices(now: bannerTime + 3)
+    check(running.completionNotices.unread["codex"] == nil && running.completionNotices.banner?.sessionId == "codex" && running.completionNotices.banner?.expiresAt == received.banner!.expiresAt,
+          "new turn leaves unread queue but does not preempt already displayed completion")
+    running.sessions["codex"]?.mainState = .permission; running.sessions["codex"]?.effectiveState = .permission
+    running.updateCompletionNotices(now: bannerTime + 4)
+    check(CompletionNoticeRules.visibleBanner(running.completionNotices, now: bannerTime + 4)?.kind == "permission" && running.completionNotices.banner?.expiresAt == received.banner!.expiresAt,
+          "same-session new-turn permission interrupts but preserves original completion deadline")
+    running.sessions["codex"]?.mainState = .thinking; running.sessions["codex"]?.effectiveState = .thinking
+    running.updateCompletionNotices(now: bannerTime + 5)
+    check(CompletionNoticeRules.visibleBanner(running.completionNotices, now: bannerTime + 5)?.kind == "done" && running.completionNotices.banner?.expiresAt == received.banner!.expiresAt,
+          "same-session permission resolution restores original completion")
+    let arriving = controller(["codex", "claude", "cli"]); arriving.completionNotices = received
+    arriving.sessions["cli"]?.notificationTurnId = "another-completion"; arriving.sessions["cli"]?.completedAt = bannerTime + 4
+    arriving.updateCompletionNotices(newKeys: [NotificationSoundRules.completionKey(sessionId: "cli", turnId: "another-completion")], now: bannerTime + 4)
+    check(arriving.completionNotices.banner?.sessionId == "codex" && arriving.completionNotices.banner?.expiresAt == received.banner!.expiresAt,
+          "new completion joins FIFO without replacing current item or extending its timer")
+    check(GlobalShortcutPreferences.load()?.displayText == "⌃⌥⌘J", "new default shortcut is Control Option Command J")
+    let custom = GlobalShortcutRules.makeShortcut(keyCode: UInt32(kVK_ANSI_K), keyLabel: "K", control: true, option: true, shift: true, command: true)!
+    GlobalShortcutPreferences.save(custom)
+    check(GlobalShortcutPreferences.load(defaults: UserDefaults()) == custom, "recorded shortcut survives temporary plist reload")
+    GlobalShortcutPreferences.save(nil)
+    check(GlobalShortcutPreferences.load(defaults: UserDefaults()) == nil, "clearing shortcut persists disabled state")
+    let recorder = ShortcutRecorderView()
+    var captured: GlobalShortcutDefinition?; var cleared = false; var cancelled = false
+    recorder.capture = { captured = $0; cleared = $0 == nil }; recorder.cancel = { cancelled = true }
+    func key(_ code: Int, _ text: String, _ flags: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0, context: nil,
+            characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: UInt16(code))!
     }
-    let clicked = controller(["codex", "claude", "cli"])
-    clicked.completionNotices = received
-    clicked.markCompletionRead(otherId)
-    check(clicked.completionNotices.banner == received.banner, "clicking another session does not dismiss banner")
-    clicked.markCompletionRead(bannerId)
-    check(clicked.completionNotices.banner == nil && clicked.completionNotices.unread[bannerId] == nil &&
-          clicked.statusItem.button!.toolTip == "Agent Status Bar", "clicking noticed session dismisses banner and clears unread immediately")
-    let newer = controller(["claude"])
-    newer.completionNotices = received
-    newer.sessions["claude"]?.notificationTurnId = "next-completion"
-    newer.sessions["claude"]?.completedAt = bannerTime + 7.5
-    let nextKey = NotificationSoundRules.completionKey(sessionId: "claude", turnId: "next-completion")
-    newer.updateCompletionNotices(newKeys: [nextKey], now: bannerTime + 7.9)
-    let replaced = newer.completionNotices
-    newer.applyTitle()
-    check(replaced.banner?.sessionId == "claude" && replaced.banner?.additionalCount == received.banner!.additionalCount + 1 &&
-          replaced.banner?.expiresAt == bannerTime + 7.9 + 8 && newer.statusItem.button!.toolTip == replaced.banner!.name + " — Done",
-          "new normal completion replaces banner, increments count and restarts eight seconds")
-    newer.updateCompletionNotices(now: bannerTime + 8.1)
-    check(newer.completionNotices.banner == replaced.banner, "ordinary updates neither extend expiry nor increment completion count")
-    check(CompletionNoticeRules.visibleBanner(newer.completionNotices, now: bannerTime + 8.1) != nil &&
-          CompletionNoticeRules.visibleBanner(newer.completionNotices, now: replaced.banner!.expiresAt) == nil,
-          "replacement outlives original expiry and ends exactly at renewed expiry")
+    recorder.keyDown(with: key(kVK_ANSI_K, "k", [.control, .option, .command]))
+    check(captured?.displayText == "⌃⌥⌘K", "native recorder captures modified key event")
+    recorder.keyDown(with: key(kVK_Delete, "")); recorder.keyDown(with: key(kVK_Escape, ""))
+    check(cleared && cancelled, "native recorder supports Delete clear and Escape cancel")
+    let registrar = GlobalHotKeyRegistrar {}, collision = GlobalHotKeyRegistrar {}
+    check(registrar.register(custom), "Carbon registers a session shortcut without accessibility permission")
+    clicked.globalShortcut = custom; clicked.shortcutRegistered = collision.register(custom)
+    let shortcutMenu = NSMenu(); clicked.addShortcutMenu(to: shortcutMenu)
+    check(!clicked.shortcutRegistered && shortcutMenu.items.contains { $0.title.contains("Shortcut unavailable") && !$0.isEnabled },
+          "occupied Carbon shortcut is shown in production menu without crashing")
+    registrar.unregister()
+    check(collision.register(custom) && collision.register(nil), "unregister releases shortcut and clearing succeeds")
     let end = received.unread["codex"]!.completedAt
     let beforeTimeout = CompletionNoticeRules.update(received, sessions: c.completionNoticeSessions(), now: end + 3599)
     let timeout = CompletionNoticeRules.update(received, sessions: c.completionNoticeSessions(), now: end + 3600)
@@ -274,7 +361,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     }
     try writeMetadata("claude", (received.unread["claude"]!.completedAt + 1) * 1000)
     c.completionNotices = received; c.refreshThreadMetadata(); c.updateCompletionNotices()
-    check(c.completionNotices.unread["claude"] == nil && c.completionNotices.banner == received.banner, "Claude focus clears unread without dismissing banner")
+    check(c.completionNotices.unread["claude"] == nil && c.completionNotices.banner?.sessionId == "codex" && c.completionNotices.banner?.additionalCount == 1, "Claude focus removes queued completion and updates count")
     try writeMetadata("claude", (received.unread["claude"]!.completedAt - 1) * 1000)
     NSWorkspace.shared.frontmostApplication = FrontmostApplication(bundleIdentifier: "com.anthropic.claudefordesktop")
     let viewing = controller(["claude"]); viewing.playCompletionSoundIfNeeded()
@@ -287,7 +374,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     check(malformed.completionNotices.unread["claude"] != nil, "malformed focus metadata retains unread for timeout fallback")
     let summary = SessionMenuRules.summary([MenuSessionSnapshot(id: "r", project: "", state: "tool"), MenuSessionSnapshot(id: "d", project: "", state: "done", unread: true)])
     check(summary == "1 running · 1 done", "visible summary counts unread completions")
-    check(SessionMenuRules.status(state: "done", label: "").tone == .none && SessionMenuRules.status(state: "done", label: "", unread: true).tone == .green, "green means unread completion only")
+    check(SessionMenuRules.status(state: "done").tone == .none && SessionMenuRules.status(state: "done", unread: true).tone == .green, "green means unread completion only")
     var rowEvidence: [[String: Any]] = []
     for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
         let canvas = RowPreviewCanvas(frame: NSRect(x: 0, y: 0, width: 720, height: 120))
@@ -298,10 +385,29 @@ ${methods.map(name => block("    func " + name)).join("\n")}
             let row = SessionRowView(id: state, width: 360)
             row.frame.origin = NSPoint(x: selected ? 360 : 0, y: CGFloat(index * 24)); canvas.addSubview(row)
             row.configure(name: state + " completion preview", timer: nil, provider: "codex", sourceIcon: nil,
-                status: SessionMenuRules.status(state: state, label: "", unread: unread), isCLI: false, unread: unread)
+                status: SessionMenuRules.status(state: state, unread: unread), isCLI: false, unread: unread,
+                attentionSymbol: SessionMenuRules.attentionSymbol(state: state))
             row.setHover(selected)
             let title = row.subviews.compactMap { $0 as? NSTextField }.first!
             let dot = row.subviews.compactMap { $0 as? SessionStatusDotView }.first!
+            let marker = row.subviews.compactMap { $0 as? SessionAttentionSymbolView }.first!
+            let expectedSymbol = state == "permission" ? "hand.raised.fill" : state == "needs_input" ? "questionmark.bubble.fill" : nil
+            check(marker.symbolName == expectedSymbol && marker.isHidden == (expectedSymbol == nil), theme + " correct attention symbol " + state)
+            if expectedSymbol != nil {
+                check(marker.frame.minX >= title.frame.maxX + 4 && marker.frame.maxX <= 348,
+                      theme + " attention symbol follows truncated title without overlapping timer selected=\\(selected)")
+                let rendered = marker.bitmapImageRepForCachingDisplay(in: marker.bounds)!
+                canvas.appearance?.performAsCurrentDrawingAppearance { marker.cacheDisplay(in: marker.bounds, to: rendered) }
+                var matchingPixels = 0, whitePixels = 0
+                for x in 0..<rendered.pixelsWide { for y in 0..<rendered.pixelsHigh {
+                    let pixel = rendered.colorAt(x: x, y: y)!.usingColorSpace(.deviceRGB)!
+                    if pixel.alphaComponent > 0.2 && pixel.redComponent > 0.6 && pixel.redComponent - pixel.blueComponent > 0.25 { matchingPixels += 1 }
+                    if pixel.alphaComponent > 0.1 && min(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) > 0.9 { whitePixels += 1 }
+                } }
+                check(matchingPixels > 8, theme + " attention SF Symbol preserves red or orange pixels selected=\\(selected)")
+                if selected { check(whitePixels > 0, theme + " attention SF Symbol has selected white halo") }
+                rowEvidence.append(["theme": theme, "symbol": expectedSymbol!, "selected": selected, "colorPixels": matchingPixels, "whitePixels": whitePixels])
+            }
             check(NSFontManager.shared.traits(of: title.font!).contains(.boldFontMask) == unread, theme + " unread title bold only when unread " + state)
             let expectedColor: NSColor? = state == "thinking" ? .systemBlue : state == "permission" ? .systemRed : state == "needs_input" ? .systemOrange : unread ? .systemGreen : nil
             check(dot.color == expectedColor, theme + " " + state + " retains state color selected=\\(selected)")
@@ -331,7 +437,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
 }
 `;
 fs.writeFileSync(path.join(dir, "Replay.swift"), source);
-const sources = ["NotificationSoundRules", "CompletionNoticeRules", "CompletionUnreadStore", "SessionMenuRules", "MenuViews",
+const sources = ["GlobalShortcutRules", "GlobalShortcutUI", "NotificationSoundRules", "StatusBarTitleRules", "CompletionNoticeRules", "CompletionUnreadStore", "SessionMenuRules", "MenuViews",
   "TaskTimingStore", "TranscriptStateRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "StatusItemBitmapRenderer", "ApplicationStatusIconRenderer"];
 try {
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), path.join(dir, "Replay.swift"), "-o", path.join(dir, "replay"), "-framework", "Cocoa"]);

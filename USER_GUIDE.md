@@ -30,7 +30,7 @@ status never changes, open Codex and check:
 | Option | Effect |
 |---|---|
 | Show Timer | Shows elapsed time for active work such as thinking, tool use, and compacting. |
-| Show Status Text | Shows labels such as `Thinking`, `Running command`, `Needs input`, or `Awaiting permission`. |
+| Show Status Text | Uses the shared Running, Needs auth, Needs input, Done or Idle label, with the existing icon-only layout for resting sessions. |
 | Notification Sounds | Plays a sound for permission requests and completed work. |
 | Hide Idle Sessions | Controls how long resting sessions remain in the Sessions menu. |
 | Appearance | Default follows the lead provider; installed local Codex Pets remain available. |

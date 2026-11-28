@@ -10,6 +10,8 @@ struct StatusItemBitmapContent {
     let timerRect: NSRect
     let font: NSFont
     let textColor: NSColor
+    var sessionName = ""
+    var sessionNameRect: NSRect = .zero
 }
 
 final class StatusItemBitmapRenderer {
@@ -65,6 +67,11 @@ final class StatusItemBitmapRenderer {
                           from: .zero,
                           operation: .sourceOver,
                           fraction: 1)
+        draw(content.sessionName,
+             in: content.sessionNameRect,
+             alignment: .left,
+             font: content.font,
+             color: content.textColor)
         draw(content.label,
              in: content.labelRect,
              alignment: .left,
