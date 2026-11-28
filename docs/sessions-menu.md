@@ -58,6 +58,21 @@ in an isolated copy for recovery replay. Reports are saved under
 
 Hover uses the system selection material so text, icons, and badges stay readable in light and dark menu appearances.
 
+## Notification Sounds
+
+Completion sounds require a matching main-turn `task_complete` record written
+after the App started observing. `Stop`, `SessionEnd`, interruption, prompt
+rewrite, and a `done` state alone cannot authorize playback. The App checks
+again on subsequent polls when the completion record arrives after the hook.
+Each session/turn completion is consumed once, including while sounds are
+muted, so cleanup and history replay do not repeat it. Permission prompts keep
+their existing sound.
+
+Run `node scripts/verify-completion-sound-e2e.js [transcript]` for isolated
+writer-to-native notification replay. The optional transcript supplies a real
+interrupted turn. The test records playback decisions without playing audio;
+reports are saved under `.tmp/completion-sound-e2e/`.
+
 ## Hide Idle Sessions
 
 `Hide idle sessions` supports:

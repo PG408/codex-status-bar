@@ -53,7 +53,7 @@ Swift treats `state.d/<session_id>.json` as recoverable display state with a fix
 
 - A CLI session can use its hook parent `pid` as supporting liveness evidence.
 - A Desktop session is not considered live merely because the `Codex.app` or `ChatGPT.app` host is still running.
-- A Desktop `SessionEnd` marks that session `done`; Codex Desktop process exit changes effective liveness but does not delete retained state immediately.
+- A Desktop `SessionEnd` settles a recorded interrupted task to `idle`; other cleanup may settle to `done`. Completion sounds additionally require that turn's normal `task_complete` record. Codex Desktop process exit changes effective liveness but does not delete retained state immediately.
 - A corrupt or unparsable session file is removed.
 - CLI PID loss changes effective liveness but does not delete retained state immediately.
 - Session files older than 7 days are removed independently of the `Hide idle sessions` menu setting.

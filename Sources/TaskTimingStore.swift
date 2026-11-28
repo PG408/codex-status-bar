@@ -8,6 +8,13 @@ final class TaskTimingStore {
     }
 
     private var entries: [String: Entry] = [:]
+    private struct CompletionEntry {
+        let turnId: String
+        let fileSize: UInt64
+        let modifiedAt: Date
+        let timestamp: Double
+    }
+    private var completions: [String: CompletionEntry] = [:]
     private let chunkBytes = 64 * 1024
     private let maximumLineBytes = 1024 * 1024
 
@@ -29,9 +36,26 @@ final class TaskTimingStore {
 
     func retain(paths: Set<String>) {
         entries = entries.filter { paths.contains($0.key) }
+        completions = completions.filter { paths.contains($0.key) }
     }
 
-    private func scan(handle: FileHandle, size: UInt64, turnId: String) -> Double? {
+    func completionTimestamp(transcript: String, turnId: String) -> Double {
+        guard !transcript.isEmpty, !turnId.isEmpty,
+              let attrs = try? FileManager.default.attributesOfItem(atPath: transcript),
+              let size = (attrs[.size] as? NSNumber)?.uint64Value,
+              let modifiedAt = attrs[.modificationDate] as? Date else { return 0 }
+        if let cached = completions[transcript], cached.turnId == turnId,
+           cached.fileSize == size, cached.modifiedAt == modifiedAt { return cached.timestamp }
+        guard let handle = FileHandle(forReadingAtPath: transcript) else { return 0 }
+        defer { try? handle.close() }
+        let timestamp = scan(handle: handle, size: size, turnId: turnId, completion: true) ?? 0
+        completions[transcript] = CompletionEntry(
+            turnId: turnId, fileSize: size, modifiedAt: modifiedAt, timestamp: timestamp
+        )
+        return timestamp
+    }
+
+    private func scan(handle: FileHandle, size: UInt64, turnId: String, completion: Bool = false) -> Double? {
         var offset = size
         var suffix = Data()
         var skipping = false
@@ -46,7 +70,9 @@ final class TaskTimingStore {
                 if !skipping, part.count + suffix.count <= maximumLineBytes {
                     var line = Data(part)
                     line.append(suffix)
-                    if let start = taskStart(in: line, turnId: turnId) { return start }
+                    if let value = completion ? taskCompletion(in: line, turnId: turnId) : taskStart(in: line, turnId: turnId) {
+                        return value
+                    }
                 }
                 suffix.removeAll(keepingCapacity: true)
                 skipping = false
@@ -61,7 +87,29 @@ final class TaskTimingStore {
                 skipping = true
             }
         }
-        return skipping ? nil : taskStart(in: suffix, turnId: turnId)
+        if skipping { return nil }
+        return completion ? taskCompletion(in: suffix, turnId: turnId) : taskStart(in: suffix, turnId: turnId)
+    }
+
+    private func taskCompletion(in data: Data, turnId: String) -> Double? {
+        guard !data.isEmpty,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["type"] as? String == "event_msg",
+              let payload = object["payload"] as? [String: Any],
+              payload["turn_id"] as? String == turnId,
+              let event = payload["type"] as? String,
+              ["task_started", "task_complete", "turn_aborted"].contains(event) else { return nil }
+        guard event == "task_complete" else { return 0 }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let text = object["timestamp"] as? String {
+            if let date = formatter.date(from: text) { return date.timeIntervalSince1970 }
+            formatter.formatOptions = [.withInternetDateTime]
+            if let date = formatter.date(from: text) { return date.timeIntervalSince1970 }
+        }
+        if let timestamp = (payload["completed_at"] as? NSNumber)?.doubleValue,
+           timestamp.isFinite, timestamp > 0 { return timestamp }
+        return 0
     }
 
     private func taskStart(in data: Data, turnId: String) -> Double? {

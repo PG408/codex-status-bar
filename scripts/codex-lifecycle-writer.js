@@ -140,10 +140,14 @@ function run() {
       const now = Date.now() / 1000;
       const pid = Number(prev.pid || process.ppid || 0);
       const surface = resolveSessionSurface(payload, prev, process.env, { pid, sessionId });
+      const taskRecord = readTaskRecord(
+        transcriptPath, prev.statusFacts?.main?.turnId || prev.turnId || "", prev.taskRecord, true
+      );
+      const state = taskRecord?.state === "interrupted" ? "idle" : "done";
       writeJsonAtomic(statePath, {
         ...prev,
-        state: "done",
-        label: "Done",
+        state,
+        label: state === "done" ? "Done" : "",
         tool: "",
         threadName: latestThreadName(sessionId),
         project: basename(payload.cwd || payload.working_directory || payload.current_working_directory) || prev.project || "",
@@ -158,9 +162,18 @@ function run() {
         started: false,
         startedAt: 0,
         ts: now,
-        taskRecord: readTaskRecord(
-          transcriptPath, prev.statusFacts?.main?.turnId || prev.turnId || "", prev.taskRecord, true
-        ),
+        taskRecord,
+        statusFacts: {
+          main: {
+            state,
+            label: "",
+            tool: "",
+            turnId: "",
+            startedAt: 0,
+          },
+          subagents: {},
+          pendingUserInputs: {},
+        },
       });
     }
   }

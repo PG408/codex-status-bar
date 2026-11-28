@@ -75,7 +75,7 @@ After a successful `SessionStart` or visible activity write, the writer asks the
 | Event | Matcher | Writer behavior |
 |---|---:|---|
 | `SessionStart` | none | Creates `idle` session state with `started: false`. After compaction, restores the running task's recorded start and turn, preserving pending input. |
-| `SessionEnd` | none | Marks an existing session `done`, clears active turn metadata, and retains the state file for up to 7 days. |
+| `SessionEnd` | none | Clears active turn metadata and retains the state file for up to 7 days. A recorded interruption settles to `idle`; other cleanup can settle to `done` but cannot authorize a completion sound by itself. |
 | `UserPromptSubmit` | none | Updates main `thinking`, `Thinking`, `started: true`, and the incoming main `turnId`. Uses that task's recorded start; replaying the same turn preserves its start. During a subagent payload, updates that subagent as running instead. |
 | `PreToolUse` | `*` | If the payload matches the main active `turnId`, `request_user_input` adds a pending request keyed by `tool_use_id`; other tools update main `tool` and map the tool name to a short label. Unknown tools use `Using tool`. During a subagent payload, updates that subagent as running without overriding a higher-priority main tool. |
 | `PostToolUse` | `*` | A matching `request_user_input` result removes only that pending request. Other main tools return main to `thinking` and preserve the timer when the payload matches the active `turnId`. During a subagent payload, keeps that subagent running. |

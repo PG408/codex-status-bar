@@ -360,6 +360,9 @@ function stateFor(payload, prev, facts, now, transcriptContext = {}) {
   if (taskRecord?.startedAt > 0 && facts.main.startedAt > 0) {
     facts = updateMain(facts, { startedAt: taskRecord.startedAt });
   }
+  if (facts.main.state === "done" && taskRecord?.state === "interrupted") {
+    facts = updateMain(facts, { state: "idle", label: "", tool: "", startedAt: 0 });
+  }
   const visible = deriveVisibleState(facts);
   if (visible.startedAt > 0 && facts.main.startedAt > 0 && taskRecord?.startedAt > 0) {
     visible.startedAt = taskRecord.startedAt;

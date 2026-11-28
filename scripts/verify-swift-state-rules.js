@@ -74,7 +74,7 @@ struct VerifyStateRules {
         assertTurn(TranscriptStateRules.turnState(in: interruptedTail), .interrupted, "interrupted child transcript is terminal")
         assertTurn(TranscriptStateRules.turnState(in: ""), .unknown, "missing child events stay unknown")
         let active = SessionNotificationSnapshot(state: "thinking", timestamp: 100)
-        let done = SessionNotificationSnapshot(state: "done", timestamp: 110)
+        let done = SessionNotificationSnapshot(state: "done", timestamp: 110, turnId: "normal", completedAt: 110)
         assertBool(NotificationSoundRules.shouldPlayCompletion(
             previous: ["session": active],
             current: ["session": done],

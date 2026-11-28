@@ -346,6 +346,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         var sessionId: String
         var turnId: String
         var mainTurnId: String
+        var notificationTurnId: String
         var pid: Int32
         var entrypoint: String
         var entrypointSource: String
@@ -393,6 +394,8 @@ final class StatusController: NSObject, NSMenuDelegate {
             self.mainTool = mainFact?["tool"] as? String ?? self.tool
             self.mainStartedAt = (mainFact?["startedAt"] as? NSNumber)?.doubleValue ?? 0
             self.mainTurnId = mainFact?["turnId"] as? String ?? self.turnId
+            let taskRecord = object["taskRecord"] as? [String: Any]
+            self.notificationTurnId = self.mainTurnId.isEmpty ? taskRecord?["turnId"] as? String ?? "" : self.mainTurnId
             self.started = object["started"] as? Bool ?? false
             self.startedAt = (object["startedAt"] as? NSNumber)?.doubleValue ?? 0
             self.ts = (object["ts"] as? NSNumber)?.doubleValue ?? 0
@@ -460,6 +463,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     var petImageCache: [String: NSImage] = [:]
     var lastSoundState: State = .idle
     let notificationObservationStartedAt = Date().timeIntervalSince1970
+    var completionSoundObserver = CompletionSoundObserver()
     lazy var bundledCodexTemplateIcon: NSImage? = loadBundledCodexTemplateIcon()
     let statusBitmapRenderer = StatusItemBitmapRenderer()
 
@@ -899,13 +903,12 @@ final class StatusController: NSObject, NSMenuDelegate {
     @discardableResult
     func reloadSessions() -> Bool {
         let sessionIndexChanged = refreshSessionIndex()
-        let previousNotificationSnapshots = notificationSnapshots()
         let files = stateFileNames()
         if files.isEmpty {
             let changed = loadLegacyStateIfNeeded()
             let hadMetadata = !threadMetadata.isEmpty
             threadMetadata.removeAll()
-            playCompletionSoundIfNeeded(previous: previousNotificationSnapshots)
+            playCompletionSoundIfNeeded()
             return changed || hadMetadata || sessionIndexChanged
         }
 
@@ -940,7 +943,7 @@ final class StatusController: NSObject, NSMenuDelegate {
             sessions[id] = Session(json: object, id: id)
             changed = true
         }
-        playCompletionSoundIfNeeded(previous: previousNotificationSnapshots)
+        playCompletionSoundIfNeeded()
         return changed || sessionIndexChanged
     }
 
@@ -948,7 +951,11 @@ final class StatusController: NSObject, NSMenuDelegate {
         Dictionary(uniqueKeysWithValues: sessions.filter { !isSuppressedSession($0.value) }.map { sessionId, session in
             (sessionId, SessionNotificationSnapshot(
                 state: session.mainState.rawValue,
-                timestamp: session.ts
+                timestamp: session.ts,
+                turnId: session.notificationTurnId,
+                completedAt: session.mainState == .done ? taskTimingStore.completionTimestamp(
+                    transcript: session.transcript, turnId: session.notificationTurnId
+                ) : 0
             ))
         })
     }
@@ -961,13 +968,12 @@ final class StatusController: NSObject, NSMenuDelegate {
         return true
     }
 
-    func playCompletionSoundIfNeeded(previous: [String: SessionNotificationSnapshot]) {
-        guard playNotificationSounds else { return }
-        guard NotificationSoundRules.shouldPlayCompletion(
-            previous: previous,
-            current: notificationSnapshots(),
+    func playCompletionSoundIfNeeded() {
+        let hasNewCompletion = completionSoundObserver.consume(
+            notificationSnapshots(),
             observationStartedAt: notificationObservationStartedAt
-        ) else { return }
+        )
+        guard playNotificationSounds, hasNewCompletion else { return }
         playSystemSound(named: "Glass")
     }
 
