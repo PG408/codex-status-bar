@@ -220,7 +220,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
         let orderedIds = sections.flatMap(\\.ids)
         check(orderedIds.count == Set(orderedIds).count && Set(orderedIds) == Set(snapshots.map(\\.id)), "sections contain each visible session exactly once")
         check(SessionMenuRules.summary([]) == "All idle" && SessionMenuRules.summary([MenuSessionSnapshot(id: "rest", project: "", state: "done")]) == "All idle", "empty and resting menus say All idle")
-        check(SessionMenuRules.menuBarIcon(provider: "claude") == "neutralClaude" && SessionMenuRules.menuBarIcon(provider: "codex") == "codexTemplate", "menu bar icon follows lead provider")
+        check(SessionMenuRules.menuBarIcon(provider: "claude") == "application" && SessionMenuRules.menuBarIcon(provider: "codex") == "application", "Default uses installed application icons for both providers")
         check(SessionMenuRules.menuBarIcon(provider: "claude", style: "pet", hasPet: true) == "pet", "Pet overrides default provider icon")
         check(SessionMenuRules.surfaceTag(provider: "codex", desktop: false, cli: false).isEmpty,
               "unknown surfaces do not acquire a CLI label")
@@ -289,7 +289,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
                     }
                     let resting = state == "idle" || state == "done"
                     let expectedTone: SessionRowStatus.Tone = state == "permission" ? .red : state == "needs_input" ? .orange : resting ? .none : .blue
-                    let expectedColor: NSColor? = state == "permission" ? .systemRed : state == "needs_input" ? .systemOrange : resting ? nil : selected ? .white : .systemBlue
+                    let expectedColor: NSColor? = state == "permission" ? .systemRed : state == "needs_input" ? .systemOrange : resting ? nil : .systemBlue
                     check(status.tone == expectedTone && dot.color == expectedColor && dot.isHidden == resting, "\\(theme) \\(state) dot uses readable selected color=\\(selected)")
                     check(dot.frame == NSRect(x: 32, y: 2, width: 9, height: 9), "\\(theme) \\(state) dot overlays source bottom-right")
                     if let expectedColor {
@@ -301,7 +301,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
                                 return abs(actual.redComponent - target.redComponent) < 0.06 && abs(actual.greenComponent - target.greenComponent) < 0.06 && abs(actual.blueComponent - target.blueComponent) < 0.06 && actual.alphaComponent > 0.9
                             }
                             check(matches(pixels.colorAt(x: pixels.pixelsWide / 2, y: pixels.pixelsHigh / 2), expectedColor), "\\(theme) \\(state) rendered dot pixels retain color selected=\\(selected)")
-                            check(matches(pixels.colorAt(x: pixels.pixelsWide / 2, y: 1), .windowBackgroundColor), "\\(theme) \\(state) rendered background ring stays visible selected=\\(selected)")
+                            check(matches(pixels.colorAt(x: pixels.pixelsWide / 2, y: 1), selected ? .white : .windowBackgroundColor), "\\(theme) \\(state) rendered ring is white only while selected=\\(selected)")
                         }
                     }
                     rowEvidence.append(["theme": theme, "state": state, "selected": selected, "tone": status.tone.rawValue, "tooltip": row.toolTip ?? "", "height": row.frame.height])
@@ -330,7 +330,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
   fs.writeFileSync(sourcePath, source);
   const sources = ["RuntimeEnvironment", "PreferenceMigrationRules", "PreferenceMigrator", "StateMigrationStore",
     "SessionStateRules", "TranscriptStateRules", "SessionMenuRules", "MenuViews", "ApplicationIconStore",
-    "TaskTimingStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "SessionVisibilityRules", "CompletionNoticeRules", "NotificationSoundRules"];
+    "TaskTimingStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "SessionVisibilityRules", "CompletionNoticeRules", "NotificationSoundRules", "ApplicationStatusIconRenderer"];
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), sourcePath,
     "-o", path.join(dir, "native-replay"), "-framework", "Cocoa"]);
   const native = cp.spawnSync(path.join(dir, "native-replay"), [], { env, encoding: "utf8", timeout: 60000 });

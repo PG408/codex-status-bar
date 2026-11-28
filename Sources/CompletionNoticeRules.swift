@@ -28,8 +28,10 @@ struct CompletionNoticeBanner: Equatable {
 
     var label: String {
         let title = name.count > 20 ? String(name.prefix(19)) + "…" : name
-        return "✓ " + title + (additionalCount > 0 ? " +\(additionalCount)" : "")
+        return title + (additionalCount > 0 ? " +\(additionalCount)" : "")
     }
+
+    var iconTone: SessionRowStatus.Tone { SessionMenuRules.status(state: "done", label: "", unread: true).tone }
 }
 
 struct CompletionNoticeState: Equatable {

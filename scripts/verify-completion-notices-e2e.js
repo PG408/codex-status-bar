@@ -3,7 +3,9 @@ const assert = require("assert/strict");
 const cp = require("child_process");
 const fs = require("fs");
 const path = require("path");
-// 失败方式先记录在 docs/completion-and-hooks-validation.md；全部存储显式指向临时目录。
+// 本轮视觉风险：选中时状态色丢失、深色背景圈不可见、菜单栏普通圆点受影响；
+// 完成提示仍有对号、截断或 +N 改变、静态绿点被运行动画覆盖、权限抢占失效。
+// 全部存储显式指向临时目录，回放生产写入器、规则和绘制方法。
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, ".tmp", "completion-notices-e2e");
 fs.mkdirSync(output, { recursive: true });
@@ -65,6 +67,9 @@ import SQLite3
 struct FrontmostApplication { let bundleIdentifier: String }
 final class Workspace { var frontmostApplication: FrontmostApplication? }
 enum NSWorkspace { static let shared = Workspace() }
+final class RowPreviewCanvas: NSView {
+    override func draw(_ rect: NSRect) { NSColor.windowBackgroundColor.setFill(); rect.fill() }
+}
 typealias NSStatusBarButton = NSButton
 final class TestStatusItem { let button: NSButton? = NSButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24)); var length: CGFloat = 24 }
 final class TestIcons {
@@ -103,6 +108,7 @@ ${block("    struct StatusTitleLayout {")}
     let statusBitmapRenderer = StatusItemBitmapRenderer()
     var activeState: State = .done
     var activeProvider = "codex"
+    var defaultIconTone: SessionRowStatus.Tone { .none }
     var activeLabel = ""
     var activeIconWarning = false
     var frameIndex = 0
@@ -141,6 +147,9 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     check(c.sounds.isEmpty && c.completionNotices.banner != nil, "muted sounds retain the visual completion notice")
     check(c.completionNotices.banner?.additionalCount == 2 && c.completionNotices.banner!.label.contains("+2"), "multiple completions coalesce into latest plus count")
     let received = c.completionNotices
+    let bannerName = received.banner!.name
+    let truncatedName = bannerName.count > 20 ? String(bannerName.prefix(19)) + "…" : bannerName
+    check(received.banner!.label == truncatedName + " +2" && !received.banner!.label.hasPrefix("✓"), "completion title omits checkmark and preserves truncation and count")
     c.applyTitle()
     check(c.statusItem.length > 24 && c.statusItem.button?.image != nil && c.statusItem.button?.toolTip?.hasSuffix("Done") == true,
           "production bitmap renders source icon and completed name even with text and timer disabled")
@@ -215,28 +224,35 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     check(SessionMenuRules.status(state: "done", label: "").tone == .none && SessionMenuRules.status(state: "done", label: "", unread: true).tone == .green, "green means unread completion only")
     var rowEvidence: [[String: Any]] = []
     for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
-        let canvas = NSView(frame: NSRect(x: 0, y: 0, width: 360, height: 120))
+        let canvas = RowPreviewCanvas(frame: NSRect(x: 0, y: 0, width: 720, height: 120))
         canvas.appearance = NSAppearance(named: appearance)
         for (index, state) in ["thinking", "permission", "needs_input", "done", "idle"].enumerated() {
             let unread = state == "done"
+            for selected in [false, true] {
             let row = SessionRowView(id: state, width: 360)
-            row.frame.origin.y = CGFloat(index * 24); canvas.addSubview(row)
+            row.frame.origin = NSPoint(x: selected ? 360 : 0, y: CGFloat(index * 24)); canvas.addSubview(row)
             row.configure(name: state + " completion preview", timer: nil, provider: "codex", sourceIcon: nil,
                 status: SessionMenuRules.status(state: state, label: "", unread: unread), isCLI: false, unread: unread)
-            row.setHover(true)
+            row.setHover(selected)
             let title = row.subviews.compactMap { $0 as? NSTextField }.first!
             let dot = row.subviews.compactMap { $0 as? SessionStatusDotView }.first!
             check(NSFontManager.shared.traits(of: title.font!).contains(.boldFontMask) == unread, theme + " unread title bold only when unread " + state)
-            if state == "thinking" { check(dot.color == .white, theme + " running dot becomes solid white while highlighted") }
+            let expectedColor: NSColor? = state == "thinking" ? .systemBlue : state == "permission" ? .systemRed : state == "needs_input" ? .systemOrange : unread ? .systemGreen : nil
+            check(dot.color == expectedColor, theme + " " + state + " retains state color selected=\\(selected)")
             let bitmap = dot.bitmapImageRepForCachingDisplay(in: dot.bounds)!
             canvas.appearance?.performAsCurrentDrawingAppearance { dot.cacheDisplay(in: dot.bounds, to: bitmap) }
             if let color = dot.color?.usingColorSpace(.deviceRGB), !dot.isHidden {
                 var expected = color
-                canvas.appearance?.performAsCurrentDrawingAppearance { expected = dot.color!.usingColorSpace(.deviceRGB)! }
+                canvas.appearance?.performAsCurrentDrawingAppearance { expected = expectedColor!.usingColorSpace(.deviceRGB)! }
                 let actual = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)!.usingColorSpace(.deviceRGB)!
-                check(abs(actual.redComponent - expected.redComponent) < 0.06 && abs(actual.greenComponent - expected.greenComponent) < 0.06 && abs(actual.blueComponent - expected.blueComponent) < 0.06, theme + " highlighted dot pixels remain visible " + state)
+                check(abs(actual.redComponent - expected.redComponent) < 0.06 && abs(actual.greenComponent - expected.greenComponent) < 0.06 && abs(actual.blueComponent - expected.blueComponent) < 0.06, theme + " state-colored center pixels " + state + " selected=\\(selected)")
+                let ring = bitmap.colorAt(x: bitmap.pixelsWide / 2, y: 1)!.usingColorSpace(.deviceRGB)!
+                var expectedRing = NSColor.white
+                canvas.appearance?.performAsCurrentDrawingAppearance { expectedRing = (selected ? NSColor.white : NSColor.windowBackgroundColor).usingColorSpace(.deviceRGB)! }
+                check(abs(ring.redComponent - expectedRing.redComponent) < 0.06 && abs(ring.greenComponent - expectedRing.greenComponent) < 0.06 && abs(ring.blueComponent - expectedRing.blueComponent) < 0.06, theme + " selected white or normal background ring " + state + " selected=\\(selected)")
             }
-            rowEvidence.append(["theme": theme, "state": state, "unread": unread])
+            rowEvidence.append(["theme": theme, "state": state, "unread": unread, "selected": selected])
+            }
         }
         let bitmap = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds)!
         canvas.appearance?.performAsCurrentDrawingAppearance { canvas.cacheDisplay(in: canvas.bounds, to: bitmap) }
@@ -250,7 +266,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
 `;
 fs.writeFileSync(path.join(dir, "Replay.swift"), source);
 const sources = ["NotificationSoundRules", "CompletionNoticeRules", "CompletionUnreadStore", "SessionMenuRules", "MenuViews",
-  "TaskTimingStore", "TranscriptStateRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "StatusItemBitmapRenderer"];
+  "TaskTimingStore", "TranscriptStateRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "StatusItemBitmapRenderer", "ApplicationStatusIconRenderer"];
 try {
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), path.join(dir, "Replay.swift"), "-o", path.join(dir, "replay"), "-framework", "Cocoa"]);
   console.log(run(path.join(dir, "replay"), []));

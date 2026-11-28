@@ -71,17 +71,15 @@ final class MenuSectionHeaderView: NSView {
                                   height: 16)
     }
 }
-// 背景圈保留菜单的明暗背景色，高亮时仍能分隔蓝色圆点和蓝色选中背景。
+// 选中时只将描边换为白色，圆点保留状态色；普通状态使用菜单背景色描边。
 final class SessionStatusDotView: NSView {
     var color: NSColor? { didSet { needsDisplay = true } }
+    var borderColor: NSColor = .windowBackgroundColor { didSet { needsDisplay = true } }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
         guard let color else { return }
-        NSColor.windowBackgroundColor.setFill()
-        NSBezierPath(ovalIn: bounds).fill()
-        color.setFill()
-        NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5, dy: 1.5)).fill()
+        SessionStatusDrawing.dot(in: bounds, color: color, borderColor: borderColor)
     }
 }
 
@@ -173,13 +171,8 @@ final class SessionRowView: NSView {
     }
 
     private func updateColors() {
-        switch statusTone {
-        case .red: statusDot.color = .systemRed
-        case .orange: statusDot.color = .systemOrange
-        case .blue: statusDot.color = hovered ? .white : .systemBlue
-        case .green: statusDot.color = .systemGreen
-        case .none: statusDot.color = nil
-        }
+        statusDot.color = SessionStatusDrawing.color(statusTone)
+        statusDot.borderColor = hovered ? .white : .windowBackgroundColor
         let selected = NSColor.selectedMenuItemTextColor
         nameField.textColor = hovered ? selected : .labelColor
         for field in [timerField, cliField, fallbackField] {

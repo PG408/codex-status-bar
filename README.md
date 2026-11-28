@@ -194,8 +194,9 @@ attention sessions. `Needs You` pins permission and input requests above project
 groups. Each compact row has a source application icon with a status dot,
 title and optional timer. The full status appears in a tooltip; only terminal
 sessions retain a `CLI` label.
-The menu bar default follows the lead provider: the existing Codex template or
-a neutral monochrome star for Claude.
+The menu bar Default appearance uses the same full-color source application
+icon as its menu rows. Shared state dots show attention, running work and unread
+completion; only the dots animate. Codex Pet appearance remains available.
 
 The menu bar app polls those local records, derives the visible state for each
 session, then chooses the lead session for the menu bar. It also reads local

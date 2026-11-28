@@ -43,9 +43,9 @@ Each session row is a custom AppKit view with:
 
 Rows are 24pt high and use one line: source icon, title, optional CLI label,
 then a right-aligned timer. Long titles truncate before the label or timer.
-Running dots become solid white during hover so blue selection cannot conceal
-them. Other dots retain their red/orange/green color; their 1.5pt background ring uses
-the system background color for the menu appearance, including on selected rows. Running
+Dots retain their blue/red/orange/green status color when the row is selected.
+Their 1.5pt ring becomes white on the blue selection background. Unselected rows
+keep the appearance-aware menu background ring. Menu bar dots are unchanged. Running
 work includes thinking, tools, compaction and subagents. Waiting and idle have
 no dot. The row tooltip exposes the full status, such as `Running cmd` or
 `Awaiting permission`; accessibility also includes the status and timer.
@@ -131,7 +131,10 @@ cleanup without normal completion, startup history and repeated observations
 do not create notices or unread records.
 
 For about eight seconds the menu bar shows the completed session's application
-icon and `✓ <session name>`. Names truncate at about 20 Unicode characters.
+icon and `<session name>`, without a checkmark prefix. Its icon carries a static
+green completion dot, using the same green and geometry as unread menu rows.
+This temporary dot does not change persisted read/unread decisions. Names
+truncate at about 20 Unicode characters.
 Successive completions replace the notice with the latest one and add `+1`,
 `+2`, etc. Permission and input requests always take precedence. The normal
 lead-session display resumes when the notice expires, even if timers and

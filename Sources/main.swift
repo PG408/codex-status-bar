@@ -199,6 +199,14 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     var activeProvider = "codex"
+    var activeSessionId: String?
+    var activeHasVisibleSession = false
+    var iconAnimationTimer: Timer?
+    var defaultIconTone: SessionRowStatus.Tone {
+        StatusBarIconRules.tone(state: activeState.rawValue,
+            unread: activeSessionId.map { completionNotices.unread[$0] != nil } ?? false,
+            hasVisibleSession: activeHasVisibleSession)
+    }
     let applicationIcons = ApplicationIconStore()
     var sessionSectionItemCount = 0
     var displayedSections: [MenuSessionSection] = []
@@ -224,16 +232,9 @@ final class StatusController: NSObject, NSMenuDelegate {
     lazy var completionUnreadStore = CompletionUnreadStore(path:
         ((stateDir as NSString).deletingLastPathComponent as NSString).appendingPathComponent("unread-completions.json"))
     var codexReadThreadIds: Set<String> = []
-    lazy var bundledCodexTemplateIcon: NSImage? = loadBundledCodexTemplateIcon()
     let statusBitmapRenderer = StatusItemBitmapRenderer()
 
-    let codexGreen = NSColor(srgbRed: 0.08, green: 0.72, blue: 0.48, alpha: 1)
-    let codexWhite = NSColor.white
-    let lightBlue = NSColor(srgbRed: 0.38, green: 0.68, blue: 1.0, alpha: 1)
-    let yellow = NSColor(srgbRed: 1.0, green: 0.78, blue: 0.18, alpha: 1)
-    let red = NSColor(srgbRed: 1.0, green: 0.23, blue: 0.20, alpha: 1)
     let amber = NSColor(srgbRed: 0.95, green: 0.70, blue: 0.16, alpha: 1)
-    var longRunningToolIconTint: NSColor { amber }
 
     override init() {
         super.init()
@@ -898,13 +899,13 @@ final class StatusController: NSObject, NSMenuDelegate {
             let rightPriority = priority(of: right.effectiveState)
             return leftPriority == rightPriority ? left.ts < right.ts : leftPriority < rightPriority
         }) else {
-            activeProvider = "codex"
+            updateStatusIconSource(lead: nil)
             logRender(state: .idle, label: "", startedAt: 0)
             render(state: .idle, label: "", startedAt: 0)
             return
         }
 
-        activeProvider = lead.provider
+        updateStatusIconSource(lead: lead)
         let state = lead.effectiveState
         let label = statusLabel(for: lead)
         let startedAt = state == .thinking || state == .tool || state == .compacting ?
@@ -937,6 +938,13 @@ final class StatusController: NSObject, NSMenuDelegate {
             logRender(state: .idle, label: "", startedAt: 0)
             render(state: .idle, label: "", startedAt: 0)
         }
+    }
+
+    func updateStatusIconSource(lead: Session?) {
+        activeHasVisibleSession = !visibleMenuSessions().isEmpty
+        activeSessionId = activeHasVisibleSession ? lead?.id : nil
+        activeProvider = StatusBarIconRules.provider(leadProvider: activeHasVisibleSession ? lead?.provider : nil,
+            sessions: sessions.values.map { StatusBarIconSession(id: $0.id, provider: $0.provider, timestamp: $0.ts) })
     }
 
     func refreshEffectiveSessionStates(codexRunning: Bool) {
@@ -1503,7 +1511,27 @@ final class StatusController: NSObject, NSMenuDelegate {
         activeStartedAt = startedAt
         activeIconWarning = iconWarning
 
-        frameIndex = 0
+        synchronizeIconAnimation()
+        applyTitle()
+    }
+
+    func synchronizeIconAnimation() {
+        guard StatusBarIconRules.shouldAnimate(style: iconStyle.rawValue, tone: defaultIconTone) else {
+            iconAnimationTimer?.invalidate()
+            iconAnimationTimer = nil
+            frameIndex = 0
+            return
+        }
+        guard iconAnimationTimer == nil else { return }
+        let timer = Timer(timeInterval: StatusBarIconRules.animationInterval, repeats: true) { [weak self] _ in
+            self?.advanceIconAnimation()
+        }
+        iconAnimationTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    func advanceIconAnimation() {
+        frameIndex = (frameIndex + 1) % 16
         applyTitle()
     }
 
@@ -1572,6 +1600,8 @@ final class StatusController: NSObject, NSMenuDelegate {
         let cacheKey = [
             activeState.rawValue,
             activeProvider,
+            defaultIconTone.rawValue,
+            String(frameIndex),
             label,
             displayedTimer,
             String(Int(layout.itemWidth)),
@@ -1606,8 +1636,8 @@ final class StatusController: NSObject, NSMenuDelegate {
     func applyCompletionBanner(_ banner: CompletionNoticeBanner, to button: NSStatusBarButton) {
         let layout = statusTitleLayout(label: banner.label, timer: "")
         let height = max(button.bounds.height, NSStatusItem.squareLength)
-        let sourceIcon = applicationIcons.image(provider: banner.provider) ??
-            NSImage(systemSymbolName: "app", accessibilityDescription: banner.provider) ?? NSImage(size: NSSize(width: 16, height: 16))
+        let sourceIcon = ApplicationStatusIconRenderer.image(source: applicationIcons.image(provider: banner.provider),
+            provider: banner.provider, tone: banner.iconTone)
         let content = StatusItemBitmapContent(size: NSSize(width: layout.itemWidth, height: height), icon: sourceIcon,
             iconRect: NSRect(x: statusIconLeftInset, y: (height - statusIconWidth) / 2, width: statusIconWidth, height: statusIconWidth),
             label: banner.label, labelRect: NSRect(x: layout.textX, y: 0, width: layout.textWidth, height: height),
@@ -1692,97 +1722,13 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func icon(for state: State, frame: Int) -> NSImage {
-        let color: NSColor
-        switch state {
-        case .permission:
-            color = red
-        case .tool where activeIconWarning:
-            color = longRunningToolIconTint
-        case .tool:
-            color = lightBlue
-        case .compacting, .needsInput, .waiting:
-            color = yellow
-        case .thinking:
-            color = codexGreen
-        case .idle, .done:
-            color = codexWhite
-        }
-
         let petImage = iconStyle == .pet ? effectivePet().flatMap { self.petImage(for: $0) } : nil
         let source = SessionMenuRules.menuBarIcon(provider: activeProvider, style: iconStyle.rawValue, hasPet: petImage != nil)
-        if source == "pet", let petImage {
-            return petIcon(source: petImage, state: state, frame: frame)
-        }
-        let image: NSImage
-        if source == "neutralClaude",
-           let templateIcon = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "Claude") {
-            templateIcon.isTemplate = true
-            image = tintedAppIcon(source: templateIcon, color: color, state: state, frame: frame)
-        } else if let templateIcon = bundledCodexTemplateIcon {
-            image = tintedAppIcon(source: templateIcon, color: color, state: state, frame: frame)
-        } else {
-            image = codexIcon(color: color, state: state, frame: frame)
-        }
-        switch state {
-        case .permission:
-            return iconWithStatusDot(image, color: red)
-        case .needsInput:
-            return iconWithStatusDot(image, color: yellow)
-        case .idle, .done, .thinking, .tool, .compacting, .waiting:
-            return image
-        }
-    }
-
-    func iconWithStatusDot(_ source: NSImage, color: NSColor) -> NSImage {
-        let size: CGFloat = 18
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
-            source.draw(in: NSRect(x: 0, y: 0, width: size, height: size),
-                        from: .zero,
-                        operation: .sourceOver,
-                        fraction: 1)
-            let outer = NSRect(x: size - 7, y: size - 7, width: 6, height: 6)
-            NSColor.white.withAlphaComponent(0.92).setFill()
-            NSBezierPath(ovalIn: outer).fill()
-            color.setFill()
-            NSBezierPath(ovalIn: outer.insetBy(dx: 1, dy: 1)).fill()
-            return true
-        }
-        image.isTemplate = false
-        return image
-    }
-
-    func loadBundledCodexTemplateIcon() -> NSImage? {
-        guard let resourcePath = Bundle.main.resourcePath else { return nil }
-        let candidates = [
-            (resourcePath as NSString).appendingPathComponent("codexTemplate@2x.png"),
-            (resourcePath as NSString).appendingPathComponent("codexTemplate.png"),
-        ]
-
-        for path in candidates where FileManager.default.fileExists(atPath: path) {
-            if let image = NSImage(contentsOfFile: path) {
-                image.size = NSSize(width: 18, height: 18)
-                image.isTemplate = true
-                return image
-            }
-        }
-        return nil
-    }
-
-    func tintedAppIcon(source: NSImage, color: NSColor, state: State, frame: Int) -> NSImage {
-        let size: CGFloat = 18
-        let active = state == .thinking || state == .tool || state == .compacting
-        let pulseScale = active ? 0.94 + 0.06 * pulse(frame: frame, index: 0) : 1
-        let drawSize = size * pulseScale
-        let origin = (size - drawSize) / 2
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
-            let rect = NSRect(x: origin, y: origin, width: drawSize, height: drawSize)
-            source.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-            color.withAlphaComponent(active ? 0.92 : 1).setFill()
-            rect.fill(using: .sourceAtop)
-            return true
-        }
-        image.isTemplate = false
-        return image
+        if source == "pet", let petImage { return petIcon(source: petImage, state: state, frame: frame) }
+        let tone = defaultIconTone
+        return ApplicationStatusIconRenderer.image(source: applicationIcons.image(provider: activeProvider),
+            provider: activeProvider, tone: tone,
+            opacity: StatusBarIconRules.opacity(tone: tone, warning: activeIconWarning, frame: frame))
     }
 
     func loadPets() -> [PetInfo] {
@@ -1883,58 +1829,6 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
     }
 
-    func codexIcon(color: NSColor?, state: State, frame: Int) -> NSImage {
-        let size: CGFloat = 18
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
-            let drawColor = color ?? NSColor.labelColor
-            let active = state == .thinking || state == .tool || state == .compacting
-            let center = NSPoint(x: rect.midX, y: rect.midY)
-            let phase = CGFloat(active ? frame % 12 : 0)
-            let rotation = active ? phase * (.pi / 18) : 0
-            let core = NSBezierPath()
-            let radius: CGFloat = 2.05
-            core.appendOval(in: NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2))
-            drawColor.withAlphaComponent(active ? 0.55 : 0.72).setFill()
-            core.fill()
-
-            for index in 0..<6 {
-                let angle = CGFloat(index) * (.pi / 3) + rotation
-                let alpha = active ? (0.42 + 0.58 * self.pulse(frame: frame, index: index)) : 0.92
-                let arm = self.knotArm(center: center, angle: angle)
-                drawColor.withAlphaComponent(alpha).setStroke()
-                arm.lineCapStyle = .round
-                arm.lineJoinStyle = .round
-                arm.lineWidth = 2.35
-                arm.stroke()
-            }
-            return true
-        }
-        image.isTemplate = color == nil
-        return image
-    }
-
-    func pulse(frame: Int, index: Int) -> CGFloat {
-        let offset = CGFloat((frame + index * 2) % 12) / 11
-        return 0.5 - 0.5 * cos(offset * 2 * .pi)
-    }
-
-    func knotArm(center: NSPoint, angle: CGFloat) -> NSBezierPath {
-        let path = NSBezierPath()
-        let inner: CGFloat = 2.55
-        let outer: CGFloat = 7.25
-        let tangent: CGFloat = 2.8
-        let start = point(center: center, angle: angle - 0.52, radius: inner)
-        let c1 = point(center: center, angle: angle - 0.22, radius: tangent + 2.6)
-        let c2 = point(center: center, angle: angle + 0.20, radius: outer)
-        let end = point(center: center, angle: angle + 0.52, radius: outer - 0.55)
-        path.move(to: start)
-        path.curve(to: end, controlPoint1: c1, controlPoint2: c2)
-        return path
-    }
-
-    func point(center: NSPoint, angle: CGFloat, radius: CGFloat) -> NSPoint {
-        NSPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
-    }
 }
 
 let app = NSApplication.shared

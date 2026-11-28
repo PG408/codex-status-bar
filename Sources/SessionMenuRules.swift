@@ -68,7 +68,7 @@ enum SessionMenuRules {
     static func sourceAbbreviation(provider: String) -> String { provider == "claude" ? "Cl" : "Cx" }
     static func menuBarIcon(provider: String, style: String = "default", hasPet: Bool = false) -> String {
         if style == "pet" && hasPet { return "pet" }
-        return provider == "claude" ? "neutralClaude" : "codexTemplate"
+        return "application"
     }
     static func surfaceTag(provider: String, desktop: Bool, cli: Bool) -> String {
         provider == "claude" || desktop || !cli ? "" : "CLI"

@@ -40,8 +40,6 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 
 cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-cp assets/status-icons/codexTemplate.png "$APP/Contents/Resources/codexTemplate.png"
-cp assets/status-icons/codexTemplate@2x.png "$APP/Contents/Resources/codexTemplate@2x.png"
 cp scripts/agent-status-writer.js "$APP/Contents/Resources/agent-status-writer.js"
 cp scripts/agent-lifecycle-writer.js "$APP/Contents/Resources/agent-lifecycle-writer.js"
 cp scripts/install-agent-statusbar.js "$APP/Contents/Resources/install-agent-statusbar.js"

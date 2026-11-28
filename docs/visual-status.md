@@ -1,7 +1,7 @@
 # Visual Status Reference
 
 This document records the current Agent Status Bar visual contract. It is a
-reference for status text, icon tint, timer behavior, and menu row presentation.
+reference for source icons, state dots, status text, timers and menu rows.
 Runtime event semantics remain defined in `docs/hook-events.md`.
 
 ## Menu Bar Status
@@ -10,43 +10,62 @@ The menu bar renders the current lead session selected by the cross-session
 priority rule. The displayed label comes from the session file when present,
 with the fallback labels below.
 
-| Display case | Effective state | Fallback label | Timer | Source icon color | Special icon behavior | Main trigger |
-|---|---|---:|---:|---|---|---|
-| Idle | `idle` | none | no | white | image-only status item | Lifecycle-created session, reset, or inactive fallback. |
-| Done | `done` | none | no | white | image-only status item | Main `Stop`, `SessionEnd`, archived active session settlement, or manual reset. |
-| Thinking | `thinking` | `Thinking` | yes | green | default provider icon | Main `UserPromptSubmit`, `PostToolUse`, or `PostCompact`. |
-| Tool | `tool` | `Using tool` | yes | light blue | default provider icon | Main `PreToolUse`; known tools replace the fallback label with mapped text such as `Running cmd` or `Editing`. |
-| Long-running tool warning | `tool` | current tool label | yes | amber | default provider icon with warning tint only | A `tool` session has no `PostToolUse` after 3 minutes. The state, label, and timer are not changed. |
-| Compacting | `compacting` | `Compacting` | yes | yellow | default provider icon | Main `PreCompact`. |
-| Permission | `permission` | `Awaiting permission` | no | red | default icon plus red status dot | Main `PermissionRequest`. |
-| Needs input | `needs_input` | `Needs input` | no | yellow | default icon plus yellow status dot | Main `PreToolUse` for `request_user_input`. |
-| Waiting | `waiting` | `Waiting` | no | yellow | default provider icon | Stale active Desktop session fallback after the liveness rule marks it waiting. |
-| Subagent running | `thinking` | `Subagent` | yes | green | default provider icon | `SubagentStart` or subagent-scoped activity while no higher-priority main activity is visible. |
-| Subagent permission | `permission` | `Subagent permission` | no | red | default icon plus red status dot | Subagent-scoped `PermissionRequest`. |
-| Guardian review | `thinking` | `Guardian` | yes | green | default provider icon | An auto-review subagent identified by transcript metadata is active. |
-| Guardian permission | `permission` | `Guardian permission` | no | red | default icon plus red status dot | A permission request is scoped to the Guardian review subagent. |
+| Effective state | Default dot | Fallback label | Timer |
+|---|---|---|---|
+| `permission` (including subagent/Guardian permission) | system red | `Awaiting permission` | no |
+| `needs_input` | system orange | `Needs input` | no |
+| `thinking` (including subagent/Guardian activity) | system blue, gentle breathing | `Thinking` or supplied activity label | yes |
+| `tool` | system blue, gentle breathing | supplied tool label, otherwise `Using tool` | yes |
+| `compacting` | system blue, gentle breathing | `Compacting` | yes |
+| Completed and unread | system green | icon only; row tooltip `Done` | no |
+| Read `done`, `idle`, `waiting` | none | icon only for done/idle; `Waiting` for waiting | no |
 
-Color constants in the current Swift implementation:
+Dots use the same `SessionMenuRules.status` mapping and `SessionStatusDrawing`
+palette as menu rows. In ordinary lead rendering and menu rows, green
+requires a normal-completion unread record; a done state by itself does not.
+The transient completion banner uses its static green indicator described below.
+The menu bar uses a 6pt corner badge (37.5% of the 16pt source icon), extending
+1pt beyond its bottom and right edges within the existing 18pt icon slot.
+It has no stroke. Clear compositing erases the source pixels in a 1pt gap around
+the badge. An isolated transparency layer preserves the parent background, so
+the gap reveals light, dark or wallpaper-tinted menu bars without a colored ring.
+Menu row dots retain their existing size and appearance-aware or selected white
+outline.
 
-| Name | sRGB |
-|---|---|
-| green | `0.08, 0.72, 0.48` |
-| white | system white |
-| light blue | `0.38, 0.68, 1.0` |
-| yellow | `1.0, 0.78, 0.18` |
-| red | `1.0, 0.23, 0.20` |
-| amber warning | `0.95, 0.70, 0.16` |
+Running dots breathe from 0.6 to 1 opacity over a 3.2-second cycle. When a tool
+has remained active for more than 180 seconds, only its blue dot switches to
+rapid flashing (1 / 0.12 opacity every 0.2 seconds). The source app image remains
+at full opacity and fixed size. State, tool label, task origin and timer do not
+change. A dedicated 0.2-second animation timer runs only for Default blue dots;
+session polling remains at 0.4 seconds. Static states stop that timer.
 
 ## Icon Modes
 
-`Default` follows the lead session provider: Codex uses the existing bundled
-Codex template, while Claude uses a neutral monochrome star. Both use the state
-tints above. Permission and input states retain their status-dot overlays.
-Source application icons for menu rows are read at runtime, never added as
-bundled vendor logo resources.
+`Default` displays the installed lead-provider application's full-color icon.
+The menu bar, menu rows and completion banner share `ApplicationIconStore`:
+`com.openai.codex` for Codex and `com.anthropic.claudefordesktop` for Claude.
+The runtime NSWorkspace lookup and cache are shared. Source pixels are never
+template-tinted, scaled by animation or replaced with a star. When an app is
+unavailable, the same neutral `Cx` / `Cl` abbreviation is used. No vendor logos
+are added as resources; the old Codex templates are no longer copied into the app.
+
+The source image occupies 16pt inside an 18pt icon slot, centered within the
+menu bar height. Rasterized status images support 1x and 2x representations and
+use the effective menu bar appearance. With no visible sessions, the most recent
+retained session supplies the source icon without a dot. With no sessions at
+all, Codex is the fallback. This presentation fallback does not change lead
+session priority or retention rules.
+
+The eight-second normal-completion banner still shows its own provider's same
+color icon and `<name>`, without a checkmark prefix, with a static green 6pt badge
+and the same transparent gap. Its color comes from the shared unread-completion
+mapping. This temporary completion indicator
+does not create or change unread records. Attention requests preempt
+the banner. Animating an underlying running session cannot replace the banner.
 
 `Pet` icon style is intentionally separate. PET rendering follows the PET icon
-frames and does not use the Codex tint table. State text and timers are still
+frames and does not use the Default application's dot animations. Its rendering
+and frame behavior stay unchanged. State text and timers are still
 derived from the same session state.
 
 ## Menu Row Status
@@ -62,7 +81,7 @@ project groups for remaining visible sessions.
 | State | Dot on the source icon's bottom-right: permission red, input orange, running work blue, unread completion green. Read done/idle/waiting have no dot. Unread titles are bold. Full state text appears in the tooltip. |
 | Timer | Right-aligned on the same line for thinking, tool and compacting. |
 | Surface | Only terminal sessions display `CLI`; desktop surface badges are omitted. |
-| Hover | System selection material and selected menu text color in either appearance. Running dots fill white; other colors remain distinct through an appearance-aware background ring. |
+| Hover | System selection material and selected menu text color in either appearance. Dots keep their state color and receive a white 1.5pt ring; unselected rows use the menu background ring. Menu bar dot rendering is unaffected. |
 
 ## Notification Sounds
 
@@ -71,7 +90,7 @@ When notification sounds are enabled:
 | State transition | Sound |
 |---|---|
 | Enter `permission` | `Ping` |
-| A session main thread enters `done` | `Glass` |
+| A new, eligible normal completion is consumed | `Glass` |
 | Other states | none |
 
 ## Boundaries
