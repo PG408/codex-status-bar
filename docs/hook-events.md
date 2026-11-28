@@ -37,7 +37,7 @@ subagent activity inside one session before deriving those fields.
 | `visibleUntilMs` | Writer compatibility field for short tool visibility. Swift no longer uses it to downgrade a running tool to `thinking`. |
 | `minVisibleUntilMs` | Optional lower bound for tool or permission visibility. |
 | `activity` | Optional visible activity owner. `subagent` means the current derived display came from subagent activity. |
-| `statusFacts` | Writer-owned internal facts for the session, currently `main` plus `subagents`. This is not a Swift UI contract beyond being safe to ignore. |
+| `statusFacts` | Writer-owned internal facts for the session: `main`, `subagents`, and pending user-input requests keyed by `tool_use_id`. This is not a Swift UI contract beyond being safe to ignore. |
 
 The writer does not store prompts, command output, transcript contents, or secrets.
 
@@ -77,8 +77,8 @@ After a successful `SessionStart` or visible activity write, the writer asks the
 | `SessionStart` | none | Creates `idle` session state with `started: false`. After compaction, restores the running task's recorded start and turn, preserving pending input. |
 | `SessionEnd` | none | Marks an existing session `done`, clears active turn metadata, and retains the state file for up to 7 days. |
 | `UserPromptSubmit` | none | Updates main `thinking`, `Thinking`, `started: true`, and the incoming main `turnId`. Uses that task's recorded start; replaying the same turn preserves its start. During a subagent payload, updates that subagent as running instead. |
-| `PreToolUse` | `*` | If the payload matches the main active `turnId`, `request_user_input` writes `needs_input` / `Needs input`; other tools update main `tool` and map the tool name to a short label. Unknown tools use `Using tool`. During a subagent payload, updates that subagent as running without overriding a higher-priority main tool. |
-| `PostToolUse` | `*` | If the payload matches the main active `turnId`, returns main to `thinking` and preserves the timer. During a subagent payload, keeps that subagent running. |
+| `PreToolUse` | `*` | If the payload matches the main active `turnId`, `request_user_input` adds a pending request keyed by `tool_use_id`; other tools update main `tool` and map the tool name to a short label. Unknown tools use `Using tool`. During a subagent payload, updates that subagent as running without overriding a higher-priority main tool. |
+| `PostToolUse` | `*` | A matching `request_user_input` result removes only that pending request. Other main tools return main to `thinking` and preserve the timer when the payload matches the active `turnId`. During a subagent payload, keeps that subagent running. |
 | `PreCompact` | none | If the payload matches the main active `turnId`, updates main `compacting`, `Compacting`, and preserves the active timer. During a subagent payload, keeps that subagent running. |
 | `PostCompact` | none | If the payload matches the main active `turnId`, returns main to `thinking` and preserves the timer. During a subagent payload, keeps that subagent running. |
 | `PermissionRequest` | `*` | Updates main or subagent permission. Main permission displays `Awaiting permission`; subagent permission displays `Subagent permission`. |
@@ -107,7 +107,7 @@ Within one session, the writer derives `state`, `label`, `tool`, and `activity` 
 internal facts in this order:
 
 1. main or subagent permission
-2. main needs input
+2. one or more pending user-input requests
 3. main tool
 4. main compacting
 5. subagent running
@@ -130,7 +130,7 @@ The Swift app aggregates all files in `state.d/` and renders one lead session in
 
 Within the same priority tier, the most recent `ts` wins.
 
-A live main `thinking` or `compacting` session remains active until a matching `PostCompact` or main `Stop` updates main facts, `SessionEnd` marks the file complete, Swift detects a transcript `turn_aborted` event with `reason: "interrupted"`, or Swift determines that the owning surface is no longer alive. `SubagentStop` only removes subagent activity. A live main `tool` session remains `tool` until `PostToolUse`; after three minutes from `PreToolUse`, Swift changes only the icon tint as a warning and leaves the persisted state, label, and timer semantics unchanged. A `needs_input` session remains visible until the user's answer produces the matching `PostToolUse`.
+A live main `thinking` or `compacting` session remains active until a matching `PostCompact` or main `Stop` updates main facts, `SessionEnd` marks the file complete, Swift detects a transcript `turn_aborted` event with `reason: "interrupted"`, or Swift determines that the owning surface is no longer alive. `SubagentStop` only removes subagent activity. A live main `tool` session remains `tool` until `PostToolUse`; after three minutes from `PreToolUse`, Swift changes only the icon tint as a warning and leaves the persisted state, label, and timer semantics unchanged. Pending user-input requests remain visible while other tools run and are removed individually by matching `PostToolUse.tool_use_id` events.
 
 For liveness, CLI sessions may use the hook parent pid as supporting evidence. Desktop sessions do not use the Codex app pid to prove an individual session is still active, because the Desktop app process can outlive any one conversation. Liveness changes affect effective state without deleting the retained record; state files are age-pruned after 7 days.
 

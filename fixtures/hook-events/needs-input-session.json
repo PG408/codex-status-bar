@@ -25,8 +25,31 @@
       "payload": {
         "session_id": "question-session",
         "turn_id": "question-turn",
+        "tool_use_id": "question-call",
         "cwd": "/tmp/question-project",
         "tool_name": "request_user_input"
+      },
+      "expect": {
+        "sessions": {
+          "question-session": {
+            "state": "needs_input",
+            "label": "Needs input",
+            "tool": "request_user_input",
+            "turnId": "question-turn",
+            "startedAt": 0
+          }
+        },
+        "lead": "question-session"
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "question-session",
+        "turn_id": "question-turn",
+        "tool_use_id": "background-call",
+        "cwd": "/tmp/question-project",
+        "tool_name": "Bash"
       },
       "expect": {
         "sessions": {
@@ -103,16 +126,38 @@
       "event": "PostToolUse",
       "payload": {
         "session_id": "question-session",
-        "turn_id": "question-turn",
+        "turn_id": "answer-turn",
+        "tool_use_id": "question-call",
         "cwd": "/tmp/question-project",
         "tool_name": "request_user_input"
       },
       "expect": {
         "sessions": {
           "question-session": {
+            "state": "tool",
+            "label": "Running cmd",
+            "tool": "Bash",
+            "turnId": "question-turn"
+          }
+        },
+        "lead": "worker-session"
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "question-session",
+        "turn_id": "question-turn",
+        "tool_use_id": "background-call",
+        "cwd": "/tmp/question-project",
+        "tool_name": "Bash"
+      },
+      "expect": {
+        "sessions": {
+          "question-session": {
             "state": "thinking",
             "label": "Thinking",
-            "tool": "request_user_input",
+            "tool": "Bash",
             "turnId": "question-turn"
           }
         },

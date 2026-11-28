@@ -104,6 +104,10 @@ function turnIdFor(payload) {
   return optionalSafeId(payload.turn_id || payload.turnId || "");
 }
 
+function toolUseIdFor(payload) {
+  return optionalSafeId(payload.tool_use_id || payload.toolUseId || "");
+}
+
 function optionalSafeId(value) {
   return value ? safeId(value) : "";
 }
@@ -168,26 +172,60 @@ function normalizeSubagents(subagents) {
   return normalized;
 }
 
+function normalizePendingUserInputs(pendingUserInputs) {
+  if (!pendingUserInputs || typeof pendingUserInputs !== "object" || Array.isArray(pendingUserInputs)) return {};
+  const normalized = {};
+  for (const [key, value] of Object.entries(pendingUserInputs)) {
+    if (!value || typeof value !== "object") continue;
+    normalized[safeId(key)] = {
+      turnId: typeof value.turnId === "string" ? optionalSafeId(value.turnId) : "",
+      startedAt: Number(value.startedAt || 0),
+    };
+  }
+  return normalized;
+}
+
+function legacyPendingUserInputKey(turnId) {
+  return `legacy-${turnId || "request-user-input"}`;
+}
+
+function normalizeFacts(main, subagents, pendingUserInputs) {
+  const normalizedMain = normalizeMainFact(main);
+  const normalizedPending = normalizePendingUserInputs(pendingUserInputs);
+  if (normalizedMain.state === "needs_input") {
+    normalizedPending[legacyPendingUserInputKey(normalizedMain.turnId)] = {
+      turnId: normalizedMain.turnId,
+      startedAt: normalizedMain.startedAt,
+    };
+    normalizedMain.state = "thinking";
+    normalizedMain.label = "Thinking";
+    normalizedMain.tool = "";
+  }
+  return {
+    main: normalizedMain,
+    subagents: normalizeSubagents(subagents),
+    pendingUserInputs: normalizedPending,
+  };
+}
+
 function factsFromPrevious(prev) {
   if (prev.statusFacts && typeof prev.statusFacts === "object") {
-    return {
-      main: normalizeMainFact(prev.statusFacts.main),
-      subagents: normalizeSubagents(prev.statusFacts.subagents),
-    };
+    return normalizeFacts(
+      prev.statusFacts.main,
+      prev.statusFacts.subagents,
+      prev.statusFacts.pendingUserInputs
+    );
   }
 
   const state = typeof prev.state === "string" ? prev.state : "idle";
   const isSubagentOnly = prev.activity === "subagent";
-  return {
-    main: normalizeMainFact({
+  return normalizeFacts({
       state: isSubagentOnly ? "idle" : state,
       label: isSubagentOnly ? "" : prev.label || "",
       tool: isSubagentOnly ? "" : prev.tool || "",
       turnId: isSubagentOnly ? "" : prev.turnId || "",
       startedAt: isSubagentOnly ? 0 : Number(prev.startedAt || 0),
-    }),
-    subagents: {},
-  };
+    }, {}, {});
 }
 
 function deriveVisibleState(facts) {
@@ -197,6 +235,8 @@ function deriveVisibleState(facts) {
     .sort((left, right) => Number(right.startedAt || 0) - Number(left.startedAt || 0));
   const subagentPermission = subagents.find((subagent) => subagent.state === "permission");
   const runningSubagent = subagents.find((subagent) => subagent.state === "running");
+  const pendingUserInput = Object.values(facts.pendingUserInputs || {})
+    .sort((left, right) => Number(left.startedAt || 0) - Number(right.startedAt || 0))[0];
   const main = facts.main || {};
 
   if (main.state === "permission") {
@@ -205,8 +245,8 @@ function deriveVisibleState(facts) {
   if (subagentPermission) {
     return { state: "permission", label: subagentPermission.label || subagentLabel(subagentPermission.kind, "permission"), tool: subagentPermission.tool || "", activity: "subagent", subagentKey: subagentPermission.key, startedAt: 0, turnId: main.turnId || subagentPermission.turnId || "" };
   }
-  if (main.state === "needs_input") {
-    return { state: "needs_input", label: main.label || "Needs input", tool: main.tool || "", activity: "", subagentKey: "", startedAt: 0, turnId: main.turnId || "" };
+  if (pendingUserInput) {
+    return { state: "needs_input", label: "Needs input", tool: "request_user_input", activity: "", subagentKey: "", startedAt: 0, turnId: pendingUserInput.turnId || main.turnId || "" };
   }
   if (main.state === "tool") {
     return { state: "tool", label: main.label || "Using tool", tool: main.tool || "", activity: "", subagentKey: "", startedAt: Number(main.startedAt || 0), turnId: main.turnId || "" };
@@ -244,6 +284,36 @@ function updateMain(facts, patch) {
       ...patch,
     },
   };
+}
+
+function pendingUserInputKeyFor(payload) {
+  return toolUseIdFor(payload) || legacyPendingUserInputKey(turnIdFor(payload));
+}
+
+function addPendingUserInput(facts, payload, startedAt) {
+  const key = pendingUserInputKeyFor(payload);
+  return {
+    ...facts,
+    pendingUserInputs: {
+      ...facts.pendingUserInputs,
+      [key]: {
+        turnId: turnIdFor(payload) || facts.main.turnId || "",
+        startedAt: Number(startedAt || 0),
+      },
+    },
+  };
+}
+
+function removePendingUserInput(facts, payload) {
+  const pendingUserInputs = { ...facts.pendingUserInputs };
+  const key = pendingUserInputKeyFor(payload);
+  if (pendingUserInputs[key]) {
+    delete pendingUserInputs[key];
+  } else {
+    const legacyKey = legacyPendingUserInputKey(turnIdFor(payload));
+    delete pendingUserInputs[legacyKey];
+  }
+  return { ...facts, pendingUserInputs };
 }
 
 function updateSubagent(facts, payload, patch) {
@@ -386,7 +456,7 @@ function writeStateForEvent(inputPayload) {
       if (!isActiveMainTurn(payload, facts, prev)) return false;
       if (!startedAt) startedAt = now;
       if (toolName === "request_user_input") {
-        facts = updateMain(facts, { state: "needs_input", label: "Needs input", tool: toolName, turnId: turnIdFor(payload) || facts.main.turnId, startedAt });
+        facts = addPendingUserInput(facts, payload, now);
         writeJsonAtomic(statePathFor(sessionId), currentState(facts, now));
         return true;
       }
@@ -415,6 +485,14 @@ function writeStateForEvent(inputPayload) {
       if (inSubagent) {
         const subagentStartedAt = Number(facts.subagents[agentKeyFor(payload)]?.startedAt || now);
         facts = updateSubagent(facts, payload, { state: "running", tool: toolName, turnId: turnIdFor(payload), startedAt: subagentStartedAt });
+        writeJsonAtomic(statePathFor(sessionId), currentState(facts, now));
+        return true;
+      }
+      if (toolName === "request_user_input") {
+        const key = pendingUserInputKeyFor(payload);
+        const hasExactPendingInput = Boolean(toolUseIdFor(payload) && facts.pendingUserInputs[key]);
+        if (!hasExactPendingInput && !isActiveMainTurn(payload, facts, prev)) return false;
+        facts = removePendingUserInput(facts, payload);
         writeJsonAtomic(statePathFor(sessionId), currentState(facts, now));
         return true;
       }
@@ -464,6 +542,7 @@ function writeStateForEvent(inputPayload) {
       facts = {
         ...updateMain(facts, { state: "done", label: "", tool: "", turnId: turnIdFor(payload) || facts.main.turnId, startedAt: 0 }),
         subagents: {},
+        pendingUserInputs: {},
       };
       writeJsonAtomic(statePathFor(sessionId), currentState(facts, now));
       return true;

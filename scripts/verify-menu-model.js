@@ -82,7 +82,7 @@ const checks = [
   ["Writer preserves existing tool timer semantics", writer.includes("if (!startedAt) startedAt = now") && writer.includes("if (!startedAt) startedAt = afterWaitNow")],
   ["Writer uses Thinking label consistently", writer.includes('"Thinking"') && !writer.includes('"Thinking..."') && !writer.includes('"Codex thinking"')],
   ["Writer keeps unknown tool fallback at event layer", writer.includes('labelForTool(toolName) || "Using tool"') && !writer.includes('return labels[toolName] || "Using tool"')],
-  ["Writer classifies request_user_input before the generic tool fallback", writer.includes('toolName === "request_user_input"') && writer.includes('state: "needs_input", label: "Needs input"')],
+  ["Writer keeps request_user_input pending across asynchronous tool work", writer.includes('toolName === "request_user_input"') && writer.includes("pendingUserInputs") && writer.includes("toolUseIdFor(payload)") && writer.includes("removePendingUserInput")],
   ["Writer derives display fields from single-session status facts", writer.includes("function deriveVisibleState") && writer.includes("statusFacts: facts")],
   ["Writer classifies commit-message sessions from the fixed prompt", writer.includes("sessionKindForPrompt(payload.prompt)") && fs.readFileSync("scripts/lib/session-kind.js", "utf8").includes("COMMIT_MESSAGE_PROMPT_PREFIX")],
   ["Writer distinguishes Guardian from ordinary subagents", writer.includes('"Guardian"') && writer.includes('"Subagent"') && writer.includes('function subagentKindFor')],

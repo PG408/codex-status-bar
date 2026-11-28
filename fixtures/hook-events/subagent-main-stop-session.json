@@ -65,7 +65,8 @@
                 "turnId": "main-turn",
                 "startedAt": 0
               },
-              "subagents": {}
+              "subagents": {},
+              "pendingUserInputs": {}
             }
           }
         },

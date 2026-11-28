@@ -26,7 +26,8 @@
                 "turnId": "main-turn",
                 "startedAt": "__NUMBER__"
               },
-              "subagents": {}
+              "subagents": {},
+              "pendingUserInputs": {}
             }
           }
         }
@@ -66,7 +67,8 @@
                   "turnId": "guardian-turn",
                   "startedAt": "__NUMBER__"
                 }
-              }
+              },
+              "pendingUserInputs": {}
             }
           }
         }
@@ -163,7 +165,8 @@
                 "turnId": "main-turn",
                 "startedAt": "__NUMBER__"
               },
-              "subagents": {}
+              "subagents": {},
+              "pendingUserInputs": {}
             }
           }
         }
