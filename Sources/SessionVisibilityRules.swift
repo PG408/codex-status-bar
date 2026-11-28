@@ -3,8 +3,17 @@ import Foundation
 enum SessionVisibilityRules {
     private static let deletedThreadKeyPrefix = "codex-writing-block-deleted-thread-v1:"
 
-    static func shouldSuppress(transcript: String, isInSessionIndex: Bool) -> Bool {
-        transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isInSessionIndex
+    static func shouldSuppress(
+        transcript: String, isInSessionIndex: Bool, provider: String = "codex", hostSessionId: String = ""
+    ) -> Bool {
+        if provider == "claude" { return claudeThreadURL(hostSessionId: hostSessionId) == nil }
+        return transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isInSessionIndex
+    }
+
+    static func claudeThreadURL(hostSessionId: String) -> URL? {
+        guard hostSessionId.hasPrefix("local_"),
+              UUID(uuidString: String(hostSessionId.dropFirst(6))) != nil else { return nil }
+        return URL(string: "claude://claude.ai/epitaxy/\(hostSessionId)")
     }
 
     static func indexedSessionIds(from jsonl: String) -> Set<String> {

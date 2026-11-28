@@ -13,7 +13,7 @@ const verifierPath = path.join(tmp, "VerifyPreferenceMigration.swift");
 const binaryPath = path.join(tmp, "verify-preference-migration");
 
 function verifySourceWiring() {
-  const main = fs.readFileSync(mainPath, "utf8");
+  const main = fs.readFileSync(mainPath, "utf8") + fs.readFileSync(path.join(repoRoot, "Sources", "PreferenceMigrator.swift"), "utf8");
   const autosaveLiteral = "main-status-item-v1";
   assert.equal((main.match(new RegExp(autosaveLiteral, "g")) || []).length, 1);
   assert.ok(main.includes("private static let mainStatusItemAutosaveName"));

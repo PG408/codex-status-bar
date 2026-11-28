@@ -1,4 +1,5 @@
 const fs = require("fs");
+const { claudeTranscriptSignal } = require("./claude-hook-adapter");
 
 const chunkBytes = 64 * 1024;
 const maximumLineBytes = 1024 * 1024;
@@ -89,4 +90,25 @@ function readTaskRecord(transcript, turnId = "", previous = null, refresh = fals
   }
 }
 
-module.exports = { readTaskRecord };
+function readClaudeInterruption(transcript, turnId, after) {
+  let fd;
+  try {
+    if (!transcript || !after) return false;
+    fd = fs.openSync(transcript, "r");
+    for (const line of reverseLines(fd)) {
+      let object;
+      try { object = JSON.parse(line); } catch { continue; }
+      const signal = claudeTranscriptSignal(object);
+      if (!signal || signal.timestamp < after) continue;
+      if (signal.turnId && turnId && signal.turnId !== turnId) continue;
+      return signal.state === "interrupted";
+    }
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  return false;
+}
+
+module.exports = { readTaskRecord, readClaudeInterruption };

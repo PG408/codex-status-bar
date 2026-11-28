@@ -1,0 +1,64 @@
+{
+  "name": "claude-stop-failure",
+  "provider": "claude",
+  "steps": [
+    {
+      "event": "SessionStart",
+      "payload": {
+        "session_id": "desktop-test",
+        "source": "startup",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "idle"
+          }
+        }
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "prompt-a",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "StopFailure",
+      "payload": {
+        "session_id": "desktop-test",
+        "agent_id": "helper",
+        "agent_type": "internal"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        }
+      }
+    },
+    {
+      "event": "SessionEnd",
+      "payload": {
+        "session_id": "desktop-test"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        }
+      }
+    }
+  ]
+}

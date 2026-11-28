@@ -7,8 +7,8 @@ const path = require("path");
 const { shouldSuppressSession } = require("./lib/session-visibility");
 
 const repoRoot = path.resolve(__dirname, "..");
-const writerPath = path.join(repoRoot, "scripts", "codex-status-writer.js");
-const lifecycleWriterPath = path.join(repoRoot, "scripts", "codex-lifecycle-writer.js");
+const writerPath = path.join(repoRoot, "scripts", "agent-status-writer.js");
+const lifecycleWriterPath = path.join(repoRoot, "scripts", "agent-lifecycle-writer.js");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "codex-session-visibility-"));
 const statusDir = path.join(tmp, "statusbar");
 const stateDir = path.join(statusDir, "state.d");
@@ -29,10 +29,10 @@ function runWriter(writer, event, payload) {
     env: {
       ...process.env,
       CODEX_SESSION_INDEX_PATH: sessionIndexPath,
-      CODEX_STATUSBAR_DIR: statusDir,
-      CODEX_STATUSBAR_MIN_TOOL_VISIBLE_MS: "0",
-      CODEX_STATUSBAR_MAX_TOOL_VISIBLE_MS: "0",
-      CODEX_STATUSBAR_MIN_PERMISSION_VISIBLE_MS: "0",
+      AGENT_STATUSBAR_DIR: statusDir,
+      AGENT_STATUSBAR_MIN_TOOL_VISIBLE_MS: "0",
+      AGENT_STATUSBAR_MAX_TOOL_VISIBLE_MS: "0",
+      AGENT_STATUSBAR_MIN_PERMISSION_VISIBLE_MS: "0",
     },
   });
   assert.equal(result.status, 0, result.stderr || result.stdout);

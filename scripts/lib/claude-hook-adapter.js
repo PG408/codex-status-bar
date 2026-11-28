@@ -1,0 +1,73 @@
+const CLAUDE_BUNDLE_ID = "com.anthropic.claudefordesktop";
+const INTERRUPTIONS = new Set([
+  "[Request interrupted by user]",
+  "[Request interrupted by user for tool use]",
+]);
+
+function providerFromArgs(argv = process.argv) {
+  const index = argv.indexOf("--provider");
+  return index < 0 ? "codex" : argv[index + 1] || "unknown";
+}
+
+// 仅依据显式桌面环境接收事件，不从终端环境或 payload 推断来源。
+function adaptClaudeHook(event, payload, env, previous = {}) {
+  const hostSessionId = env.CLAUDE_CODE_HOST_SESSION_ID || "";
+  if (env.CLAUDE_CODE_ENTRYPOINT !== "claude-desktop" ||
+      !/^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(hostSessionId) ||
+      typeof payload.session_id !== "string" || !payload.session_id.trim()) return null;
+  if (["PreToolUse", "PostToolUse", "PostToolUseFailure"].includes(event) &&
+      String(payload.tool_name || "").startsWith("mcp__ccd_turn__")) return null;
+  if (event === "Notification" ||
+      (event === "PermissionRequest" && payload.tool_name === "AskUserQuestion")) return null;
+  if (event === "SubagentStop") {
+    const key = String(payload.agent_id || "").replace(/[^A-Za-z0-9_.-]/g, "").slice(0, 80);
+    if (!key || !previous.statusFacts?.subagents?.[key]) return null;
+  }
+  const adapted = { ...payload, turn_id: payload.prompt_id || "" };
+  if (payload.tool_name === "AskUserQuestion") adapted.tool_name = "request_user_input";
+  if (event === "PostToolUseFailure") event = "PostToolUse";
+  if (event === "StopFailure") {
+    event = "Stop";
+    adapted.claude_stop_failure = true;
+    delete adapted.agent_id;
+    delete adapted.agent_type;
+  }
+  if (event === "SessionStart" && payload.source === "compact") event = "PostCompact";
+  return { event, payload: adapted };
+}
+
+function claudeSessionFields(payload, previous, env) {
+  const hostSessionId = env.CLAUDE_CODE_HOST_SESSION_ID;
+  return {
+    provider: "claude",
+    hostSessionId,
+    entrypoint: "claude-desktop",
+    entrypointSource: "env",
+    termProgram: "",
+    focusTarget: {
+      kind: "url",
+      url: `claude://claude.ai/epitaxy/${hostSessionId}`,
+      fallback: { kind: "bundle", bundleId: CLAUDE_BUNDLE_ID },
+    },
+    threadName: typeof payload.session_title === "string" && payload.session_title.trim()
+      ? payload.session_title : previous.threadName || "",
+    permissionMode: typeof payload.permission_mode === "string"
+      ? payload.permission_mode : previous.permissionMode || "",
+  };
+}
+
+// 真实桌面 transcript 中两种中断都是顶层 user 消息；工具结果和旁支不算新任务。
+function claudeTranscriptSignal(object) {
+  if (object.type !== "user" || object.isSidechain === true || object.isMeta === true) return null;
+  const content = object.message?.content;
+  const texts = typeof content === "string" ? [content] : Array.isArray(content)
+    ? content.filter(block => block.type === "text").map(block => block.text) : [];
+  const text = texts.filter(value => typeof value === "string").join("\n").trim();
+  if (!text) return null;
+  const timestamp = Date.parse(object.timestamp) / 1000;
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return null;
+  return { state: INTERRUPTIONS.has(text) ? "interrupted" : "running", timestamp,
+    turnId: object.promptId || object.turnPromptId || "" };
+}
+
+module.exports = { adaptClaudeHook, claudeSessionFields, claudeTranscriptSignal, providerFromArgs };

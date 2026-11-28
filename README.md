@@ -1,17 +1,16 @@
 
-<a href="../../releases"><img src="assets/download.png" alt="Download CodexStatusBar.dmg for macOS" width="260"></a>
+<a href="../../releases"><img src="assets/download.png" alt="Download AgentStatusBar.dmg for macOS" width="260"></a>
 <br>
-## Codex Status Bar
+## Agent Status Bar
 
-A tiny macOS menu bar app that shows **Codex's live status**: thinking, running
+A tiny macOS menu bar app that shows **Codex and Claude desktop Code status**: thinking, running
 tools, compacting context, waiting for permission, running subagents, or resting
 after work is done. It has no window, no dock icon, no usage dashboard, and no
 server component.
 
-> Built so you can tab away during a long Codex turn and still see, at a
-> glance, whether Codex is working, waiting on you, compacting, or done.
+> Shows whether an agent is working, waiting for you, compacting, or done.
 > 
-<img width="710" alt="Codex Status Bar menu bar demo" src="assets/x-preview.gif" />
+<img width="710" alt="Agent Status Bar menu bar demo" src="assets/x-preview.gif" />
 <br>
 
 
@@ -22,7 +21,7 @@ server component.
 > shell, terminal app, hook configuration, and Codex version.
 
 > [!Important]
-Codex Status Bar is strongly inspired by two reference projects [See acknowledgements](ACKNOWLEDGEMENTS.md):
+Agent Status Bar is strongly inspired by two reference projects [See acknowledgements](ACKNOWLEDGEMENTS.md):
 >-  [ilyastorunn/codex-status-bar](https://github.com/ilyastorunn/codex-status-bar) provided the Codex-focused prototype and installation direction.
 > - [m1ckc3s/claude-status-bar](https://github.com/m1ckc3s/claude-status-bar) provided the mature local-file plus macOS menu-bar architecture.
 > 
@@ -30,33 +29,33 @@ Codex Status Bar is strongly inspired by two reference projects [See acknowledge
 
 ## What it shows
 
-- **Thinking** - the Codex icon animates with an elapsed timer.
+- **Thinking** - the lead session's source icon uses the existing activity tint and elapsed timer.
 - **Running a tool** - a short label such as `Running cmd`, `Editing`,
   `Reading`, `Searching`, or `Using tool`.
 - **Compacting** - a dedicated compacting state while Codex compresses context.
 - **Awaiting permission** - a red permission indicator when Codex needs approval.
 - **Needs input** - a yellow attention indicator while Codex waits for an answer.
 - **Subagent** - a separate state for subagent activity inside a turn.
-- **Idle / done** - a resting Codex icon when no active work is visible.
+- **Idle / done** - a resting source icon when no active work is visible.
 
 Everything is controlled from the menu:
 
-- **Show / Hide Codex:** bring Codex forward, hide it, or launch it when needed.
-- **Set / Change Shortcut:** click the menu row, then record from the menu bar prompt; the default is `Control + Option + Space`.
 - **Show Timer:** toggle the elapsed `1m 1s` clock.
 - **Show Status Text:** choose between icon-only mode and icon + label mode.
 - **Notification Sounds:** toggle permission and completion sounds.
 - **Hide Idle Sessions:** choose how long resting sessions stay in the menu.
-- **Appearance:** switch between the Codex icon and an installed Codex Pet.
+- **Appearance:** `Default` follows the lead provider; installed Codex Pets remain available.
 - **Diagnostics:** reveal local state files or reset local display state.
-- **About Codex Status Bar:** view app and version information.
+- **About Agent Status Bar:** view app and version information.
 
 ## Where it works
 
 | Surface | Tracked? | Notes |
 |---|---:|---|
 | Codex Desktop sessions | Yes | Desktop rows prefer `codex://threads/<sessionId>` for click focus. |
-| Codex CLI sessions | Yes | CLI rows focus the terminal/editor app when a target is known. |
+| Codex CLI sessions | Yes | Rows open the matching indexed session in Codex Desktop. |
+| Claude desktop app, Code tab | Yes | Desktop-only Claude Code sessions; application icons and direct conversation links. |
+| Claude terminal CLI or SDK processes | No | Hooks require the desktop entrypoint and host session ID. |
 | Multiple simultaneous sessions | Yes | The menu bar selects one lead session; the menu lists all tracked sessions. |
 | User action requests | Yes | Permission is highest priority; explicit input requests come next. |
 | Subagent activity | Yes | Subagent and subagent permission are shown separately. |
@@ -69,7 +68,7 @@ Everything is controlled from the menu:
 ### Goal continuation may not show live activity
 
 Codex `/goal` continuation may keep working without dispatching the same hooks
-as a normal prompt. In that case, Codex Status Bar may keep showing the previous
+as a normal prompt. In that case, Agent Status Bar may keep showing the previous
 state, such as `done`, until a normal prompt or a later hook event arrives.
 
 ## Requirements
@@ -83,8 +82,8 @@ state, such as `done`, until a normal prompt or a later hook event arrives.
 
 ### Option A - Download the release DMG
 
-Download the latest `CodexStatusBar.dmg` from [Releases](../../releases), open
-the disk image, and copy `CodexStatusBar.app` to `/Applications` or another
+Download the latest `AgentStatusBar.dmg` from [Releases](../../releases), open
+the disk image, and copy `AgentStatusBar.app` to `/Applications` or another
 local app folder.
 
 > [!CAUTION]
@@ -96,8 +95,14 @@ local app folder.
 After launching the app, install or repair Codex hooks from the repository:
 
 ```bash
-node scripts/install-codex-statusbar.js
+node scripts/install-agent-statusbar.js
 ```
+
+The installer merges project hooks into `~/.codex/hooks.json`. When `~/.claude/`
+exists, it also updates `~/.claude/settings.json` for Claude desktop Code
+sessions. Existing settings and unrelated hooks are preserved, and existing
+files are backed up before changes. Running the app also performs this repair
+on startup. Claude user-hook updates take effect in running desktop sessions.
 
 Then complete the first-run hook authorization step below.
 
@@ -109,15 +114,15 @@ Use this path if you prefer to inspect and build the app locally.
 git clone https://github.com/PG408/codex-status-bar.git
 cd codex-status-bar
 ./build.sh
-open -g build/CodexStatusBar.app
-node scripts/install-codex-statusbar.js
+open -g build/AgentStatusBar.app
+node scripts/install-agent-statusbar.js
 ```
 
 Then complete the first-run hook authorization step below.
 
 ### First-run hook authorization
 
-After installing or updating, open Codex and approve the Codex Status Bar hooks
+After installing or updating, open Codex and approve the Agent Status Bar hooks
 Then start a new Codex session, or send a new prompt in an existing session, so
 status updates can begin.
 
@@ -129,24 +134,49 @@ You can also create a local unsigned DMG:
 
 ### Updating
 
+When upgrading from Codex Status Bar, install `AgentStatusBar.app` and run
+`node scripts/install-agent-statusbar.js`. The installer replaces old and new
+project hook commands in both providers' settings while preserving other hooks.
+Both providers now call writers under `~/.agent-status-bar/bin/`, independent
+of the app bundle's name or location. Install and automatic startup repair copy
+writers and shared libraries into an immutable version directory, then atomically
+switch `bin` to it. Identical content is not rewritten; running hooks retain
+their original version. Hooks contain no app-specific `--app-path` argument.
+Launch uses bundle id `gaobo.gl.agent-status-bar`, falling back to the app path
+recorded at installation in `~/.agent-status-bar/app-path.json`.
+On first launch the app requests a graceful exit from the old `CodexStatusBar`
+process, copies valid state files from `~/.codex/statusbar/state.d/` into
+`~/.agent-status-bar/state.d/`, and keeps the old directory intact. Existing new
+state files win. Migration errors do not prevent startup and can retry next time.
+
+Allowlisted preferences migrate from `gaobo.gl.codex-status-bar` to
+`gaobo.gl.agent-status-bar`; status item placement is excluded. Old `codex` icon
+preferences become `Default`. The visibility command and global shortcut have
+been removed. Environment overrides use `AGENT_STATUSBAR_*`, with
+`CODEX_STATUSBAR_*` still accepted when the new value is absent. The repository
+directory remains `codex-status-bar`.
+
 Replace the app from a newer release DMG or rebuild it from source, then run the
 hook installer again:
 
 ```bash
 ./build.sh
-open -g build/CodexStatusBar.app
-node scripts/install-codex-statusbar.js
+open -g build/AgentStatusBar.app
+node scripts/install-agent-statusbar.js
 ```
 
-The current bundle identifier is `gaobo.gl.codex-status-bar`. On the first
+The current bundle identifier is `gaobo.gl.agent-status-bar`. On the first
 launch after upgrading from an older identifier, the app copies supported
 appearance and behavior preferences. It intentionally does not copy macOS
 status-item visibility or position records. Together with the new identifiers,
 this is intended to register a fresh menu bar item without inheriting the old
 Control Center association.
 
-Sessions that were already open may not reload changed hook commands until they
-send a new prompt or a new Codex session starts.
+Codex processes that already cached the old bundle-specific commands must be
+restarted once after this upgrade. Changing hooks.json cannot repair those
+cached commands. After they load the fixed paths, later app moves and renames
+do not break hook writes. Uninstall also removes the fixed runtime and its
+retained versions.
 
 ## How it works
 
@@ -154,8 +184,18 @@ Codex fires hook events as it works. The hook writers convert those events into
 small display records under:
 
 ```text
-~/.codex/statusbar/state.d/<session_id>.json
+~/.agent-status-bar/state.d/<session_id>.json
 ```
+
+Claude desktop records use `claude-<session_id>.json` in the same directory.
+The menu combines both providers using the same priorities, timers, sounds and
+Hide Idle Sessions preference. Its top line summarizes visible running and
+attention sessions. `Needs You` pins permission and input requests above project
+groups. Each compact row has a source application icon with a status dot,
+title and optional timer. The full status appears in a tooltip; only terminal
+sessions retain a `CLI` label.
+The menu bar default follows the lead provider: the existing Codex template or
+a neutral monochrome star for Claude.
 
 The menu bar app polls those local records, derives the visible state for each
 session, then chooses the lead session for the menu bar. It also reads local
@@ -163,9 +203,18 @@ Codex metadata for thread names and best-effort archived-chat handling. The app
 does not store prompts, command output, transcripts, API keys, or model
 responses.
 
-The installer merges Codex Status Bar hooks into `~/.codex/hooks.json`, preserves
+The installer merges Agent Status Bar hooks into `~/.codex/hooks.json`, preserves
 unrelated user hooks, and removes only prior hook commands that belong to this
 project.
+
+Claude support reads payload titles and the desktop app's local session
+metadata for renames and archive flags. The metadata path and transcript
+interruption markers are internal formats and may change with Claude updates;
+unreadable metadata falls back to payload titles. Terminal Claude is excluded.
+
+Run `node scripts/verify-claude-support-e2e.js` for isolated installation,
+desktop-event and native-rule replay. It uses a temporary HOME and writes a
+reviewable report under `.tmp/claude-support-e2e/`.
 
 ## User Guide
 
@@ -174,7 +223,7 @@ common troubleshooting steps, and uninstall instructions.
 
 ## Privacy
 
-Codex Status Bar is local-first and has no server component. See
+Agent Status Bar is local-first and has no server component. See
 [Privacy](PRIVACY.md) for the full local data and network statement.
 
 

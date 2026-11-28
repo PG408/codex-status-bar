@@ -1,0 +1,110 @@
+{
+  "name": "claude-tool-failure",
+  "provider": "claude",
+  "steps": [
+    {
+      "event": "SessionStart",
+      "payload": {
+        "session_id": "desktop-test",
+        "source": "startup",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "idle"
+          }
+        }
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "prompt-a",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "PermissionRequest",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "denied"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "permission"
+          }
+        }
+      }
+    },
+    {
+      "event": "PostToolUseFailure",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "denied"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        },
+        "sameTaskStart": true
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Write",
+        "tool_use_id": "failure"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool"
+          }
+        }
+      }
+    },
+    {
+      "event": "PostToolUseFailure",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Write",
+        "tool_use_id": "failure"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "Stop",
+      "payload": {
+        "session_id": "desktop-test"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        }
+      }
+    }
+  ]
+}

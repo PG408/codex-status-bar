@@ -1,0 +1,155 @@
+{
+  "name": "claude-needs-input",
+  "provider": "claude",
+  "steps": [
+    {
+      "event": "SessionStart",
+      "payload": {
+        "session_id": "desktop-test",
+        "source": "startup",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "idle"
+          }
+        }
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "prompt-a",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "AskUserQuestion",
+        "tool_use_id": "q1"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "needs_input"
+          }
+        }
+      }
+    },
+    {
+      "event": "PermissionRequest",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "AskUserQuestion",
+        "tool_use_id": "q1"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "needs_input"
+          }
+        },
+        "unchanged": true
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Read",
+        "tool_use_id": "read"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "needs_input"
+          }
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "AskUserQuestion",
+        "tool_use_id": "q2"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "needs_input"
+          }
+        }
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "AskUserQuestion",
+        "tool_use_id": "q1"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "needs_input"
+          }
+        }
+      }
+    },
+    {
+      "event": "PostToolUseFailure",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "AskUserQuestion",
+        "tool_use_id": "q2"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool"
+          }
+        }
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Read",
+        "tool_use_id": "read"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "Stop",
+      "payload": {
+        "session_id": "desktop-test"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        }
+      }
+    }
+  ]
+}

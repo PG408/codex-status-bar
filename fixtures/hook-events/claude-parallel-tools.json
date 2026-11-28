@@ -1,0 +1,471 @@
+{
+  "name": "claude-parallel-tools",
+  "provider": "claude",
+  "description": "Pre A, Pre B, Post A, Post B regression with cleanup and failure coverage.",
+  "steps": [
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "parallel-prompt",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "update_plan",
+        "tool_use_id": "plan"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Using tool"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "plan"
+          ]
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "sleep",
+        "tool_input": {
+          "command": "sleep 8"
+        }
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Running cmd"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "plan",
+            "sleep"
+          ]
+        }
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "update_plan",
+        "tool_use_id": "plan"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Running cmd"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "sleep"
+          ]
+        }
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "sleep"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking",
+            "label": "Thinking"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Read",
+        "tool_use_id": "read"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Reading"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "read"
+          ]
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Edit",
+        "tool_use_id": "edit"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Editing"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "read",
+            "edit"
+          ]
+        }
+      }
+    },
+    {
+      "event": "PostToolUseFailure",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Edit",
+        "tool_use_id": "edit"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Reading"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "read"
+          ]
+        }
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Read",
+        "tool_use_id": "read"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking",
+            "label": "Thinking"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "permission"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Running cmd"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "permission"
+          ]
+        }
+      }
+    },
+    {
+      "event": "PermissionRequest",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "permission"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "permission",
+            "label": "Awaiting permission"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "permission"
+          ]
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Read",
+        "tool_use_id": "parallel-read"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "permission",
+            "label": "Awaiting permission"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "permission",
+            "parallel-read"
+          ]
+        }
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Read",
+        "tool_use_id": "parallel-read"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "permission",
+            "label": "Awaiting permission"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "permission"
+          ]
+        }
+      }
+    },
+    {
+      "event": "PostToolUseFailure",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "permission"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking",
+            "label": "Thinking"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "stop-tool"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Running cmd"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "stop-tool"
+          ]
+        }
+      }
+    },
+    {
+      "event": "Stop",
+      "payload": {
+        "session_id": "desktop-test"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        }
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "parallel-prompt",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "failed-tool"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Running cmd"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "failed-tool"
+          ]
+        }
+      }
+    },
+    {
+      "event": "StopFailure",
+      "payload": {
+        "session_id": "desktop-test"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        }
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "failed-tool"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        }
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "parallel-prompt",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Read",
+        "tool_use_id": "new-turn-old-tool"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Reading"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "new-turn-old-tool"
+          ]
+        }
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "new-prompt"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        }
+      }
+    },
+    {
+      "event": "SessionEnd",
+      "payload": {
+        "session_id": "desktop-test"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        }
+      }
+    }
+  ]
+}

@@ -29,17 +29,17 @@ function append(event, payload = {}, file = transcript) {
 function hook(event, payload = {}, file = transcript) {
   const lifecycle = ["SessionStart", "SessionEnd"].includes(event);
   const result = cp.spawnSync(process.execPath, [
-    path.join(root, "scripts", lifecycle ? "codex-lifecycle-writer.js" : "codex-status-writer.js"), event,
+    path.join(root, "scripts", lifecycle ? "agent-lifecycle-writer.js" : "agent-status-writer.js"), event,
   ], {
     input: JSON.stringify({ session_id: sessionId, transcript_path: file, cwd: runDir, ...payload }),
     encoding: "utf8",
     env: {
       ...process.env,
-      CODEX_STATUSBAR_DIR: runDir,
+      AGENT_STATUSBAR_DIR: runDir,
       CODEX_SESSION_INDEX_PATH: index,
-      CODEX_STATUSBAR_DISABLE_AUTO_LAUNCH: "1",
-      CODEX_STATUSBAR_MIN_TOOL_VISIBLE_MS: "0",
-      CODEX_STATUSBAR_MAX_TOOL_VISIBLE_MS: "0",
+      AGENT_STATUSBAR_DISABLE_AUTO_LAUNCH: "1",
+      AGENT_STATUSBAR_MIN_TOOL_VISIBLE_MS: "0",
+      AGENT_STATUSBAR_MAX_TOOL_VISIBLE_MS: "0",
     },
     timeout: 10000,
   });

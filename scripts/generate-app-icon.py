@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从源 PNG 生成 Codex Status Bar 的 macOS 应用图标。"""
+"""从源 PNG 生成 Agent Status Bar 的 macOS 应用图标。"""
 
 from __future__ import annotations
 

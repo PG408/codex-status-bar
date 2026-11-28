@@ -131,14 +131,14 @@ struct CheckSound {
                 try handle.close()
             case "hook":
                 let name = step["name"] as! String
-                let script = ["SessionStart", "SessionEnd"].contains(name) ? "codex-lifecycle-writer.js" : "codex-status-writer.js"
+                let script = ["SessionStart", "SessionEnd"].contains(name) ? "agent-lifecycle-writer.js" : "agent-status-writer.js"
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: ${JSON.stringify(process.execPath)})
                 process.arguments = [${JSON.stringify(path.join(root, "scripts"))} + "/" + script, name]
                 var environment = ProcessInfo.processInfo.environment
-                environment["CODEX_STATUSBAR_DIR"] = directory
+                environment["AGENT_STATUSBAR_DIR"] = directory
                 environment["CODEX_SESSION_INDEX_PATH"] = ${JSON.stringify(index)}
-                environment["CODEX_STATUSBAR_DISABLE_AUTO_LAUNCH"] = "1"
+                environment["AGENT_STATUSBAR_DISABLE_AUTO_LAUNCH"] = "1"
                 process.environment = environment
                 let pipe = Pipe()
                 process.standardInput = pipe

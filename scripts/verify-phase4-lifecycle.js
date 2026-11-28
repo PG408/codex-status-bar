@@ -6,11 +6,11 @@ const os = require("os");
 const path = require("path");
 
 const repoRoot = path.resolve(__dirname, "..");
-const appPath = path.join(repoRoot, "build", "CodexStatusBar.app");
+const appPath = path.join(repoRoot, "build", "AgentStatusBar.app");
 const resourcesPath = path.join(appPath, "Contents", "Resources");
-const installerPath = path.join(resourcesPath, "install-codex-statusbar.js");
-const statusWriterPath = path.join(resourcesPath, "codex-status-writer.js");
-const lifecycleWriterPath = path.join(resourcesPath, "codex-lifecycle-writer.js");
+const installerPath = path.join(resourcesPath, "install-agent-statusbar.js");
+const statusWriterPath = path.join(resourcesPath, "agent-status-writer.js");
+const lifecycleWriterPath = path.join(resourcesPath, "agent-lifecycle-writer.js");
 const hookManagerPath = path.join(resourcesPath, "lib", "hook-manager.js");
 
 const runRoot = fs.mkdtempSync(path.join(os.tmpdir(), "codex-statusbar-phase4-"));
@@ -106,19 +106,19 @@ function fakeOpenBin(dir) {
 }
 
 function phaseEnv(dir, extra = {}) {
-  const fakeApp = path.join(dir, "CodexStatusBar.app");
-  const fakeExecutable = path.join(fakeApp, "Contents", "MacOS", "CodexStatusBarNotRunningForPhase4Test");
+  const fakeApp = path.join(dir, "AgentStatusBar.app");
+  const fakeExecutable = path.join(fakeApp, "Contents", "MacOS", "AgentStatusBarNotRunningForPhase4Test");
   fs.mkdirSync(path.dirname(fakeExecutable), { recursive: true });
   fs.writeFileSync(fakeExecutable, "");
   fs.writeFileSync(path.join(fakeApp, "Contents", "Info.plist"), "<plist><dict/></plist>");
   const { openBin, openLog } = fakeOpenBin(dir);
   return {
     env: {
-      CODEX_STATUSBAR_DIR: path.join(dir, "statusbar"),
-      CODEX_STATUSBAR_APP_PATH: fakeApp,
-      CODEX_STATUSBAR_OPEN_BIN: openBin,
-      CODEX_STATUSBAR_LAUNCH_TRACE: path.join(dir, "launch.jsonl"),
-      CODEX_STATUSBAR_PROCESS_NAME: "CodexStatusBarNotRunningForPhase4Test",
+      AGENT_STATUSBAR_DIR: path.join(dir, "statusbar"),
+      AGENT_STATUSBAR_APP_PATH: fakeApp,
+      AGENT_STATUSBAR_OPEN_BIN: openBin,
+      AGENT_STATUSBAR_LAUNCH_TRACE: path.join(dir, "launch.jsonl"),
+      AGENT_STATUSBAR_PROCESS_NAME: "AgentStatusBarNotRunningForPhase4Test",
       ...extra,
     },
     fakeApp,
@@ -130,9 +130,9 @@ function phaseEnv(dir, extra = {}) {
 
 function assertLaunchLogged(openLog, launchTrace, expectedAppPath) {
   assert.ok(fs.existsSync(openLog), fs.existsSync(launchTrace) ? fs.readFileSync(launchTrace, "utf8") : "missing open log");
-  assert.ok(fs.readFileSync(openLog, "utf8").includes(expectedAppPath));
+  assert.ok(fs.readFileSync(openLog, "utf8").includes("-b gaobo.gl.agent-status-bar"));
   const trace = fs.readFileSync(launchTrace, "utf8").trim().split("\n").map(JSON.parse);
-  assert.ok(trace.some((entry) => entry.ok === true && entry.appPath === expectedAppPath), JSON.stringify(trace));
+  assert.ok(trace.some((entry) => entry.ok === true && entry.bundleId === "gaobo.gl.agent-status-bar"), JSON.stringify(trace));
 }
 
 run("build app bundle for packaged lifecycle verification", () => {
@@ -148,7 +148,7 @@ run("isolated startup repair installs current hooks and preserves user hooks", (
   writeJson(hooksPath, {
     hooks: {
       UserPromptSubmit: [
-        { hooks: [{ type: "command", command: "\"/old/node\" \"/old/codex-status-writer.js\" UserPromptSubmit" }] },
+        { hooks: [{ type: "command", command: "\"/old/node\" \"/old/agent-status-writer.js\" UserPromptSubmit" }] },
         { hooks: [{ type: "command", command: "echo keep-user-hook" }] },
       ],
     },
@@ -164,10 +164,10 @@ run("isolated startup repair installs current hooks and preserves user hooks", (
   const repaired = readJson(hooksPath);
   const commands = commandPaths(repaired);
   assert.ok(commands.includes("echo keep-user-hook"));
-  assert.ok(commands.some((command) => command.includes("codex-lifecycle-writer.js") && command.includes("SessionStart")));
-  assert.ok(commands.some((command) => command.includes("codex-status-writer.js") && command.includes("PreToolUse")));
-  assert.ok(!commands.some((command) => command.includes("/old/codex-status-writer.js")));
-  assert.ok(fs.existsSync(`${hooksPath}.bak-codex-status-bar`));
+  assert.ok(commands.some((command) => command.includes("agent-lifecycle-writer.js") && command.includes("SessionStart")));
+  assert.ok(commands.some((command) => command.includes("agent-status-writer.js") && command.includes("PreToolUse")));
+  assert.ok(!commands.some((command) => command.includes("/old/agent-status-writer.js")));
+  assert.ok(fs.existsSync(`${hooksPath}.bak-agent-status-bar`));
 });
 
 run("SessionStart writes state and logs hook-launched app open", () => {
@@ -189,7 +189,7 @@ run("SessionStart writes state and logs hook-launched app open", () => {
 run("activity hook writes state, discovery debug log, and launch trace", () => {
   const dir = makeTempDir("activity-launch");
   const { env, fakeApp, openLog, launchTrace, statusDir } = phaseEnv(dir, {
-    CODEX_STATUSBAR_DEBUG: "1",
+    AGENT_STATUSBAR_DEBUG: "1",
   });
   spawnNode([statusWriterPath, "UserPromptSubmit"], {
     input: JSON.stringify({
@@ -207,11 +207,11 @@ run("activity hook writes state, discovery debug log, and launch trace", () => {
 
 run("launcher does not reopen when the same app bundle is already running", () => {
   const dir = makeTempDir("skip-open");
-  const fakeApp = path.join(dir, "CodexStatusBar.app");
+  const fakeApp = path.join(dir, "AgentStatusBar.app");
   const openLog = path.join(dir, "open.log");
   const openBin = path.join(dir, "open");
   fs.mkdirSync(path.join(fakeApp, "Contents", "MacOS"), { recursive: true });
-  fs.writeFileSync(path.join(fakeApp, "Contents", "MacOS", "CodexStatusBar"), "");
+  fs.writeFileSync(path.join(fakeApp, "Contents", "MacOS", "AgentStatusBar"), "");
   fs.writeFileSync(path.join(fakeApp, "Contents", "Info.plist"), "<plist><dict/></plist>");
   fs.writeFileSync(openBin, `#!/bin/sh\necho "$@" >> "${openLog}"\nexit 0\n`);
   fs.chmodSync(openBin, 0o755);
@@ -220,7 +220,7 @@ run("launcher does not reopen when the same app bundle is already running", () =
   const launched = ensureStatusBarRunning({
     appPath: fakeApp,
     openBin,
-    runningProcessCommands: () => [path.join(fakeApp, "Contents", "MacOS", "CodexStatusBar")],
+    runningProcessCommands: () => [path.join(fakeApp, "Contents", "MacOS", "AgentStatusBar")],
   });
   assert.equal(launched, false);
   assert.equal(fs.existsSync(openLog), false);

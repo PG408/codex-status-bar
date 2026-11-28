@@ -26,10 +26,10 @@ cp.execFileSync("sqlite3", [db, `
 fs.writeFileSync(index, [active, missing, archived, deleted, registered, removed].map(id => JSON.stringify({ id })).join("\n"));
 
 function writerState(id, entrypoint) {
-  cp.execFileSync(process.execPath, [path.join(root, "scripts", "codex-status-writer.js"), "UserPromptSubmit"], {
+  cp.execFileSync(process.execPath, [path.join(root, "scripts", "agent-status-writer.js"), "UserPromptSubmit"], {
     input: JSON.stringify({ session_id: id, turn_id: "opening-test", entrypoint, term_program: "ghostty", cwd: dir }),
-    env: { ...process.env, CODEX_STATUSBAR_DIR: dir, CODEX_SESSION_INDEX_PATH: index,
-      CODEX_STATUSBAR_DISABLE_AUTO_LAUNCH: "1" },
+    env: { ...process.env, AGENT_STATUSBAR_DIR: dir, CODEX_SESSION_INDEX_PATH: index,
+      AGENT_STATUSBAR_DISABLE_AUTO_LAUNCH: "1" },
   });
   return JSON.parse(fs.readFileSync(path.join(dir, "state.d", id + ".json"), "utf8"));
 }
@@ -59,7 +59,7 @@ const cases = [
 fs.writeFileSync(path.join(dir, "cases.json"), JSON.stringify(cases));
 const swift = fs.readFileSync(path.join(root, "Sources", "main.swift"), "utf8");
 const start = swift.indexOf("    func openSession(_ session: Session)");
-const end = swift.indexOf("    func focusTarget(for session:", start);
+const end = swift.indexOf("    func isDesktopSession(", start);
 assert.ok(start >= 0 && end > start, "production session click entry must exist");
 const entry = swift.slice(start, end);
 fs.writeFileSync(path.join(dir, "VerifyOpening.swift"), `
@@ -79,9 +79,13 @@ struct FocusTarget {
 struct Session {
     let id: String
     let sessionId: String
+    let provider: String
+    let hostSessionId: String
     let target: FocusTarget
     init(_ data: [String: Any]) {
         sessionId = data["sessionId"] as? String ?? ""
+        provider = data["provider"] as? String ?? "codex"
+        hostSessionId = data["hostSessionId"] as? String ?? ""
         id = data["id"] as? String ?? sessionId
         let focus = data["focusTarget"] as? [String: Any] ?? [:]
         target = FocusTarget(kind: focus["kind"] as? String ?? "none", url: focus["url"] as? String ?? "",
@@ -93,6 +97,8 @@ final class ClickController {
     var deleted = false
     init(database: String) { threadMetadataStore = ThreadMetadataStore(sqlitePath: database) }
     func isDeletedThread(_ session: Session) -> Bool { deleted }
+    func refreshClaudeSessionMetadata() {}
+    func isDisappearedClaudeSession(_ session: Session) -> Bool { false }
     func focusTarget(for session: Session) -> FocusTarget { session.target }
     func openURLTarget(_ target: FocusTarget) { NSWorkspace.shared.opened.append("url:" + target.url) }
     func openCodex(bundleId: String) { NSWorkspace.shared.opened.append("bundle:" + bundleId) }
@@ -130,6 +136,7 @@ struct VerifyOpening {
 }
 `);
 cp.execFileSync("/usr/bin/swiftc", [path.join(root, "Sources", "ThreadMetadataStore.swift"),
+  path.join(root, "Sources", "SessionVisibilityRules.swift"),
   path.join(dir, "VerifyOpening.swift"), "-o", path.join(dir, "verify-opening")]);
 cp.execFileSync(path.join(dir, "verify-opening"), [], { stdio: "inherit" });
 const report = JSON.parse(fs.readFileSync(path.join(dir, "report.json"), "utf8"));

@@ -1,6 +1,6 @@
 # User Guide
 
-This guide explains how to run Codex Status Bar locally, install hooks, use the
+This guide explains how to run Agent Status Bar locally, install hooks, use the
 menu, test states manually, and recover from common local failures.
 
 ## Install From Source
@@ -9,13 +9,13 @@ Build and launch the app:
 
 ```bash
 ./build.sh
-open -g build/CodexStatusBar.app
+open -g build/AgentStatusBar.app
 ```
 
 Install or repair Codex hooks:
 
 ```bash
-node scripts/install-codex-statusbar.js
+node scripts/install-agent-statusbar.js
 ```
 
 Codex may ask you to review command hooks. If the menu bar icon appears but
@@ -29,20 +29,14 @@ status never changes, open Codex and check:
 
 | Option | Effect |
 |---|---|
-| Show Codex / Hide Codex | Brings Codex to the foreground, hides it when already active, or launches it when needed. |
-| Set / Change Shortcut | Click to close the menu and start recording from the menu bar prompt. Press a key combination to save it, `Esc` to cancel, or `Delete` to disable it. |
 | Show Timer | Shows elapsed time for active work such as thinking, tool use, and compacting. |
 | Show Status Text | Shows labels such as `Thinking`, `Running command`, `Needs input`, or `Awaiting permission`. |
 | Notification Sounds | Plays a sound for permission requests and completed work. |
 | Hide Idle Sessions | Controls how long resting sessions remain in the Sessions menu. |
-| Appearance | Switches between the Codex icon and an installed local Codex Pet. |
+| Appearance | Default follows the lead provider; installed local Codex Pets remain available. |
 | Reveal State Directory | Opens the local status directory in Finder. |
 | Reset Status | Clears local display state records. |
-| About Codex Status Bar | Shows app and version information. |
-
-The default global shortcut is `Control + Option + Space`. While a global
-shortcut is enabled, Codex Status Bar remains running so it can launch Codex
-even when Codex is not already open.
+| About Agent Status Bar | Shows app and version information. |
 
 ## Sessions Menu
 
@@ -51,14 +45,24 @@ The Sessions section groups tracked sessions by project. Each row shows:
 - the latest thread name from local Codex metadata;
 - `Side Chat` for Codex Side Chat sessions that do not have a formal thread name;
 - an elapsed timer when the session is active;
-- an `APP` or `CLI` badge when the session surface is known.
+- the installed source application's icon before the title, or `Cx` / `Cl` when unavailable;
+- a status dot on the source icon: red for permission, orange for input, blue for running work, green for unread completion; read completions and idle have no dot;
+- a small `CLI` label only for terminal sessions.
 
-Clicking a Desktop session opens `codex://threads/<sessionId>` when available.
-Clicking a CLI session focuses the terminal or editor app when a reliable target
-is known. Exact terminal tab/window focus is not implemented.
+The top line counts visible running sessions and sessions needing you, or says
+`All idle`. Permission and input requests appear once in `Needs You`, above
+the project groups. Rows use one line, with long titles truncated before the
+timer. Hover shows the full status in a tooltip.
+Unread completions have bold titles and appear in the summary's `done` count.
+They clear on a menu click, a new turn, a supported desktop read signal, or
+after one hour. An eight-second menu bar notice identifies each normal
+completion even when sounds are muted; attention requests take precedence.
+
+Clicking a Codex row opens its indexed thread through `codex://threads/<sessionId>`.
+Clicking a Claude row opens `claude://claude.ai/epitaxy/<hostSessionId>`.
 
 Side Chat rows are grouped under the same project as the hook event that created
-their status record. Their title is intentionally generic: Codex Status Bar uses
+their status record. Their title is intentionally generic: Agent Status Bar uses
 local Codex Global State only to recognize that the session is a Side Chat, not
 to show the Side Chat prompt as the row name.
 
@@ -97,8 +101,8 @@ Run:
 If the command succeeds but no icon is visible, check:
 
 - whether macOS has enough menu bar space;
-- whether `CodexStatusBar` is running in Activity Monitor;
-- whether `~/.codex/statusbar/app.log` has recent render lines;
+- whether `AgentStatusBar` is running in Activity Monitor;
+- whether `~/.agent-status-bar/app.log` has recent render lines;
 - whether `node scripts/dev-state.js thinking` forces a visible state.
 
 ### Hooks are installed but status does not change
@@ -106,10 +110,10 @@ If the command succeeds but no icon is visible, check:
 Run the installer again:
 
 ```bash
-node scripts/install-codex-statusbar.js
+node scripts/install-agent-statusbar.js
 ```
 
-Then check Codex hook trust with `/hooks`. Codex Status Bar can write hook
+Then check Codex hook trust with `/hooks`. Agent Status Bar can write hook
 configuration, but it cannot bypass or reliably read Codex's private hook trust
 state.
 
@@ -121,11 +125,11 @@ session after hooks are trusted.
 
 ### `hooks-discovery.jsonl` does not grow
 
-`~/.codex/statusbar/hooks-discovery.jsonl` is a debug-only discovery log. It is
+`~/.agent-status-bar/hooks-discovery.jsonl` is a debug-only discovery log. It is
 written only when hook commands run with:
 
 ```bash
-CODEX_STATUSBAR_DEBUG=1
+AGENT_STATUSBAR_DEBUG=1
 ```
 
 Normal status updates use `state.d` and `app.log`.
@@ -146,8 +150,7 @@ node scripts/verify-hook-manager.js
 node scripts/verify-phase4-lifecycle.js
 node scripts/verify-session-surface.js
 node scripts/verify-menu-model.js
-node scripts/verify-global-shortcut-rules.js
-node scripts/verify-global-shortcut-ui.js
+node scripts/verify-rename-migration-e2e.js
 node scripts/verify-swift-state-rules.js
 node scripts/verify-preference-migration.js
 ./build.sh
@@ -156,10 +159,10 @@ node scripts/verify-preference-migration.js
 
 ## Uninstall
 
-Remove only Codex Status Bar hooks:
+Remove only Agent Status Bar hooks:
 
 ```bash
-node scripts/uninstall-codex-statusbar.js
+node scripts/uninstall-agent-statusbar.js
 ```
 
 Then quit the app and delete the app bundle if desired.
@@ -167,5 +170,5 @@ Then quit the app and delete the app bundle if desired.
 Local status files are stored under:
 
 ```text
-~/.codex/statusbar/
+~/.agent-status-bar/
 ```

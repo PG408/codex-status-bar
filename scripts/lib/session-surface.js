@@ -1,4 +1,5 @@
 const cp = require("child_process");
+const { statusBarValue } = require("./runtime-environment");
 
 const CODEX_BUNDLE_ID = "com.openai.codex";
 
@@ -99,7 +100,7 @@ function resolveSessionSurface(payload = {}, prev = {}, env = process.env, optio
   const sessionId = nonEmptyString(options.sessionId) || nonEmptyString(payload.session_id) || nonEmptyString(payload.sessionId) || nonEmptyString(prev.sessionId);
   const payloadEntrypoint = nonEmptyString(payload.entrypoint) || nonEmptyString(payload.entry_point);
   const payloadTermProgram = nonEmptyString(payload.term_program) || nonEmptyString(payload.termProgram);
-  const envEntrypoint = nonEmptyString(env.CODEX_STATUSBAR_ENTRYPOINT) || nonEmptyString(env.CODEX_ENTRYPOINT);
+  const envEntrypoint = nonEmptyString(statusBarValue("ENTRYPOINT", env)) || nonEmptyString(env.CODEX_ENTRYPOINT);
   const envTermProgram = nonEmptyString(env.TERM_PROGRAM);
   const previousTermProgram = nonEmptyString(prev.termProgram) || nonEmptyString(prev.term_program);
   const termProgram = payloadTermProgram || envTermProgram || previousTermProgram;

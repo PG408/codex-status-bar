@@ -1,0 +1,203 @@
+{
+  "name": "claude-internal-tools",
+  "provider": "claude",
+  "description": "Pre A, Pre B, Post A, Post B regression with cleanup and failure coverage.",
+  "steps": [
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "parallel-prompt",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "mcp__ccd_turn__update_plan",
+        "tool_use_id": "internal-plan"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking",
+            "label": "Thinking"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        },
+        "unchanged": true
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "sleep",
+        "tool_input": {
+          "command": "sleep 8"
+        }
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Running cmd"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "sleep"
+          ]
+        }
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "mcp__ccd_turn__update_plan",
+        "tool_use_id": "internal-plan"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool",
+            "label": "Running cmd"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": [
+            "sleep"
+          ]
+        },
+        "unchanged": true
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "tool_use_id": "sleep"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking",
+            "label": "Thinking"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "mcp__ccd_turn__wrap_up",
+        "tool_use_id": "internal-wrap"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking",
+            "label": "Thinking"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        },
+        "unchanged": true
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "mcp__ccd_turn__update_plan",
+        "tool_use_id": "internal-plan-2"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking",
+            "label": "Thinking"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        },
+        "unchanged": true
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "mcp__ccd_turn__wrap_up",
+        "tool_use_id": "internal-wrap"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking",
+            "label": "Thinking"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        },
+        "unchanged": true
+      }
+    },
+    {
+      "event": "PostToolUseFailure",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "mcp__ccd_turn__update_plan",
+        "tool_use_id": "internal-plan-2"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking",
+            "label": "Thinking"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        },
+        "unchanged": true
+      }
+    },
+    {
+      "event": "Stop",
+      "payload": {
+        "session_id": "desktop-test"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        },
+        "mainToolIds": {
+          "claude-desktop-test": []
+        }
+      }
+    }
+  ]
+}

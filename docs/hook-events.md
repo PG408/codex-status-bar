@@ -1,13 +1,16 @@
-# Codex Hook Event Model
+# Hook Event Model
 
-This document defines the Codex Status Bar hook event and state-file contract.
-New hook writes go to one file per Codex session:
+This document defines the Agent Status Bar hook event and state-file contract.
+New hook writes go to one file per session. Codex uses:
 
 ```text
-~/.codex/statusbar/state.d/<session_id>.json
+~/.agent-status-bar/state.d/<session_id>.json
 ```
 
-The Swift app reads `state.d/` and selects one lead session for the menu bar. During migration it can read the old `~/.codex/statusbar/state.json` as a fallback only when `state.d/` is empty. New project scripts should not write the legacy file.
+Claude desktop Code sessions use `state.d/claude-<session_id>.json`. Both
+providers share the writers, state aggregation, and lead-session selection.
+
+The Swift app reads `state.d/` and selects one lead session for the menu bar. During migration it can read the old `~/.agent-status-bar/state.json` as a fallback only when `state.d/` is empty. New project scripts should not write the legacy file.
 
 ## State Fields
 
@@ -17,29 +20,33 @@ subagent activity inside one session before deriving those fields.
 
 | Field | Purpose |
 |---|---|
+| `provider` | `claude` for Claude desktop Code sessions. Missing means `codex`. |
+| `hostSessionId` | Claude desktop `local_<uuid>` identity from `CLAUDE_CODE_HOST_SESSION_ID`; separate from the hook's CLI `session_id`. |
 | `state` | One of `idle`, `done`, `thinking`, `tool`, `compacting`, `permission`, `needs_input`, or `waiting`. |
 | `label` | Short menu bar label such as `Thinking`, `Running cmd`, or `Awaiting permission`. |
 | `tool` | Raw tool name when available. |
-| `threadName` | Latest matching `thread_name` from `~/.codex/session_index.jsonl`; Side Chat sessions are detected from Codex Global State prompt history and display as `Side Chat`; defaults to `Unknown` when unavailable. |
+| `threadName` | Codex: latest matching `thread_name` from the session index, or `Side Chat` / `Unknown`. Claude: payload `session_title`, preserving the previous title when absent; Swift overlays current desktop metadata. |
 | `project` | Basename of `cwd`, `working_directory`, or `current_working_directory`. |
-| `sessionId` | Sanitized `session_id` or `sessionId`; also used as the state filename. |
-| `turnId` | Sanitized `turn_id` or `turnId` for same-session stale event protection. |
+| `sessionId` | Sanitized `session_id` or `sessionId`; Claude filenames additionally have a `claude-` prefix. |
+| `turnId` | Sanitized `turn_id` or `turnId` for stale event protection. Claude maps `prompt_id` to this field. |
 | `pid` | Hook parent process id. |
 | `entrypoint` | Normalized surface tag such as `cli`, `codex-desktop`, `manual`, `dev`, or `unknown`. |
 | `entrypointSource` | Evidence used to resolve the surface: `payload`, `env`, `termProgram`, `process`, `previous`, or `unknown`. |
 | `termProgram` | Terminal/editor environment value for CLI sessions, such as `Apple_Terminal`, `iTerm.app`, `WarpTerminal`, `vscode`, or `ghostty`. |
 | `focusTarget` | Click-focus target. Desktop sessions use `{ "kind": "url", "url": "codex://threads/<sessionId>", "fallback": { "kind": "bundle", "bundleId": "com.openai.codex" } }`; CLI sessions use `{ "kind": "app", "appName": "..." }`; unknown sessions use `{ "kind": "none" }`. |
 | `transcript` | Optional transcript path from `transcript_path`; used for task timing and interruption recovery. |
-| `taskRecord` | Cached task lifecycle record matched by main `turnId`: `startedAt`, `completedAt`, `durationMs`, `state`, and source `transcript`. `null` when unavailable. |
+| `taskRecord` | Codex: cached transcript task lifecycle record matched by main `turnId`. Claude: hook-time `startedAt`, normal-Stop `completedAt`, `state` (`running`, `completed`, `interrupted`, or `failed`), turn identity and transcript path. |
 | `started` | `false` for lifecycle-created idle sessions; `true` after visible activity. |
 | `startedAt` | Task-record Unix timestamp seconds for timer display; `0` when no timer should be shown. Legacy hooks without task records retain a hook-time fallback. |
 | `ts` | Unix timestamp seconds, with millisecond precision, when the session state was written. |
 | `visibleUntilMs` | Writer compatibility field for short tool visibility. Swift no longer uses it to downgrade a running tool to `thinking`. |
 | `minVisibleUntilMs` | Optional lower bound for tool or permission visibility. |
 | `activity` | Optional visible activity owner. `subagent` means the current derived display came from subagent activity. |
-| `statusFacts` | Writer-owned internal facts for the session: `main`, `subagents`, and pending user-input requests keyed by `tool_use_id`. This is not a Swift UI contract beyond being safe to ignore. |
+| `statusFacts` | Writer-owned internal facts: `main`, `subagents`, pending user-input requests, and (Claude only) `runningMainTools` keyed by `tool_use_id`. This is not a Swift UI contract beyond being safe to ignore. |
 
 The writer does not store prompts, command output, transcript contents, or secrets.
+
+Claude additionally persists the current `permissionMode` from hook payloads.
 
 Side Chat detection reads `~/.codex/.codex-global-state.json` and checks whether
 `electron-persisted-atom-state.prompt-history.<sessionId>` exists when no
@@ -51,7 +58,7 @@ display name; Side Chat rows are named `Side Chat`.
 Both writers use the same surface resolver. Resolution order is:
 
 1. explicit payload fields: `entrypoint`, `entry_point`, `term_program`, or `termProgram`
-2. explicit environment override: `CODEX_STATUSBAR_ENTRYPOINT` or `CODEX_ENTRYPOINT`
+2. explicit environment override: `AGENT_STATUSBAR_ENTRYPOINT` or `CODEX_ENTRYPOINT`
 3. terminal environment: `TERM_PROGRAM` implies `entrypoint: "cli"`
 4. process evidence: a hook parent process under `Codex.app` or `ChatGPT.app` implies `entrypoint: "codex-desktop"`
 5. previous state for the same session
@@ -65,10 +72,78 @@ Two hook writers are installed:
 
 | Script | Events | Responsibility |
 |---|---|---|
-| `scripts/codex-lifecycle-writer.js` | `SessionStart`, `SessionEnd` | Create a session file or mark an existing session complete. |
-| `scripts/codex-status-writer.js` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact`, `PostCompact`, `PermissionRequest`, `Stop`, `SubagentStart`, `SubagentStop` | Update the corresponding session file for visible status changes. |
+| `scripts/agent-lifecycle-writer.js` | `SessionStart`, `SessionEnd` | Create a session file or mark an existing session complete. |
+| `scripts/agent-status-writer.js` | `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PreCompact`, `PostCompact`, `PermissionRequest`, `Stop`, `SubagentStart`, `SubagentStop` | Update the corresponding session file for visible status changes. |
 
-After a successful `SessionStart` or visible activity write, the writer asks the shared hook manager to launch `CodexStatusBar.app` if it is not already running. This is the recovery path after crash, force quit, or automatic exit.
+After a successful `SessionStart` or visible activity write, the writer asks the shared hook manager to launch `AgentStatusBar.app` if it is not already running. This is the recovery path after crash, force quit, or automatic exit.
+
+The source scripts are copied during install/repair to the fixed runtime at
+`~/.agent-status-bar/bin/`; both providers' commands use that path and omit
+`--app-path`. The complete writer/lib generation is published atomically via
+an immutable version directory and a `bin` symlink. Existing generations stay
+available for hooks already executing. Unchanged content is not rewritten.
+Application launch tries bundle id `gaobo.gl.agent-status-bar` first and then
+the installation path recorded in `~/.agent-status-bar/app-path.json`.
+Moving the app does not affect state writes. Codex processes that cached old
+bundle-specific commands still need one restart to load the new fixed paths.
+
+## Claude Desktop Adaptation
+
+The same two writers accept `--provider claude`. The pure adapter in
+`scripts/lib/claude-hook-adapter.js` uses the observed contract in
+[Claude Code Desktop Hook Probe](claude-code-hook-probe.md).
+
+The writer accepts an event only when `CLAUDE_CODE_ENTRYPOINT=claude-desktop`
+and `CLAUDE_CODE_HOST_SESSION_ID=local_<uuid>` are present. Terminal CLI and SDK
+hooks exit without writing or launching the app. Claude does not use the Codex
+session index or Codex transcript task records.
+
+| Claude event | Shared writer behavior |
+|---|---|
+| `UserPromptSubmit` | Maps `prompt_id` to `turn_id`; records the task origin from hook time. A missing prompt ID gets a local turn identity. |
+| `PreToolUse` / `PostToolUse` for `AskUserQuestion` | Maps the tool to `request_user_input`; pairs pending requests by `tool_use_id`. |
+| `PermissionRequest` for `AskUserQuestion` | Ignored; the session stays in `needs_input`. |
+| `PostToolUseFailure` | Maps to `PostToolUse`, ending tool or permission state. |
+| `StopFailure` | Maps to main-thread `Stop`, clearing active work with a failed record and no completion sound. |
+| `PreCompact` | Shows compacting while preserving the main task origin. |
+| `SessionStart`, `source: compact` | Uses shared `PostCompact` handling; preserves the task origin and pending input. Claude has no `PostCompact` hook. |
+| `SessionStart`, `source: startup` / `resume` | Uses lifecycle startup handling. |
+| `SubagentStart` / child tool events / `SubagentStop` | Uses shared subagent facts. Stops without a corresponding active child are ignored. |
+| `Stop` | Records a normal main completion. Known child agents remain visible when `background_tasks` is nonempty. |
+| `Notification` | Ignored; `PermissionRequest` already carries the permission transition. |
+
+`Edit`, `Write`, `MultiEdit`, and `NotebookEdit` display `Editing`. `Task` and
+`Agent` display `Subagent`; child lifecycle events still use shared aggregation.
+Other tools retain the existing labels and `Using tool` fallback.
+
+Claude main-thread ordinary tools are tracked in `statusFacts.runningMainTools`
+by `tool_use_id`. Each `PostToolUse` or `PostToolUseFailure` removes only its
+matching call. The state stays `tool` while any ordinary call remains, and its
+label shows the most recently started call that is still running. Permission
+and pending user-input requests keep their higher priority. Stop, StopFailure,
+interruption, and a new prompt clear the previous task's running-tool set.
+
+Claude desktop internal tools whose names start with `mcp__ccd_turn__`
+(including update_plan and wrap_up) are ignored for PreToolUse, PostToolUse,
+and PostToolUseFailure. These events do not change state or its timestamp.
+These rules apply only to `provider: "claude"`.
+
+**Known limitation**: Claude emits no event when the user approves a permission
+request. The menu bar continues showing `Awaiting permission` until that tool
+finishes with PostToolUse or PostToolUseFailure; completion of another parallel
+tool does not end its permission state.
+
+Claude state carries `entrypoint: "claude-desktop"` and this target:
+
+```json
+{"kind":"url","url":"claude://claude.ai/epitaxy/local_<uuid>","fallback":{"kind":"bundle","bundleId":"com.anthropic.claudefordesktop"}}
+```
+
+The two exact user-message interruption markers observed in real desktop
+transcripts are `[Request interrupted by user]` and
+`[Request interrupted by user for tool use]`. Only main-thread user messages
+are considered; tool results, sidechains, metadata messages, older timestamps,
+and different prompt IDs do not interrupt the current task.
 
 ## Event Transitions
 
@@ -154,7 +229,19 @@ Run one fixture:
 node scripts/replay-hook-fixtures.js two-cli-sessions.json
 ```
 
-The replay script creates an isolated temporary `CODEX_STATUSBAR_DIR`, invokes the lifecycle or status writer for each fixture step, verifies `state.d/`, rejects legacy `state.json` writes, and checks the expected lead session.
+The replay script creates an isolated temporary `AGENT_STATUSBAR_DIR`, invokes the lifecycle or status writer for each fixture step, verifies `state.d/`, rejects legacy `state.json` writes, and checks the expected lead session.
+
+Claude fixtures use a temporary HOME and desktop environment values. Run
+`node scripts/replay-hook-fixtures.js --provider claude` for Claude scenarios,
+or `--provider codex` for the existing fixtures. Individual steps may select a
+provider to test coexistence. `--report <path>` retains per-step states.
+
+`node scripts/verify-claude-support-e2e.js` installs and executes hooks in a
+temporary HOME, replays the desktop fixtures, and compiles production Swift
+parsers and controller methods into a native replay. It records sound and URL
+decisions without playing audio or activating apps. Reports, generated native
+source, fixture states, and temporary settings remain under
+`.tmp/claude-support-e2e/` for inspection.
 
 Hook install/repair and hook-launched app behavior are verified by:
 

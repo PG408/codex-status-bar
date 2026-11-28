@@ -9,6 +9,8 @@ struct SessionStateRuleInput {
     let hasLivePid: Bool
     let transcriptTerminalState: TranscriptTerminalState
     let now: Double
+    var provider: String = "codex"
+    var claudeRunning: Bool = false
 }
 
 enum SessionStateRules {
@@ -51,7 +53,9 @@ enum SessionStateRules {
             }
         }
 
-        if input.isDesktop, !input.codexRunning {
+        if input.isDesktop, !desktopHostRunning(
+            provider: input.provider, codexRunning: input.codexRunning, claudeRunning: input.claudeRunning
+        ) {
             return "idle"
         }
         if input.isDesktop, ["thinking", "tool", "compacting"].contains(state), input.ts > 0 {
@@ -84,6 +88,18 @@ enum SessionStateRules {
         default:
             return 0
         }
+    }
+
+    static func desktopHostRunning(provider: String, codexRunning: Bool, claudeRunning: Bool) -> Bool {
+        provider == "claude" ? claudeRunning : codexRunning
+    }
+
+    static func isClaudeDesktopApplication(bundleIdentifier: String) -> Bool {
+        bundleIdentifier == "com.anthropic.claudefordesktop"
+    }
+
+    static func shouldKeepRunning(codexRunning: Bool, claudeRunning: Bool, hasLiveSession: Bool) -> Bool {
+        codexRunning || claudeRunning || hasLiveSession
     }
 
     static func isLongRunningTool(state: String, ts: Double, now: Double) -> Bool {

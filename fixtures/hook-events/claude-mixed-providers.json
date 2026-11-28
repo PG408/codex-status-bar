@@ -1,0 +1,117 @@
+{
+  "name": "claude-mixed-providers",
+  "provider": "claude",
+  "steps": [
+    {
+      "provider": "codex",
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "turn_id": "codex-turn",
+        "entrypoint": "cli"
+      },
+      "expect": {
+        "sessions": {
+          "desktop-test": {
+            "state": "thinking"
+          }
+        },
+        "lead": "desktop-test"
+      }
+    },
+    {
+      "event": "SessionStart",
+      "payload": {
+        "session_id": "desktop-test",
+        "source": "startup",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "idle"
+          }
+        }
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "prompt-a",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "PermissionRequest",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "permission"
+          }
+        },
+        "lead": "claude-desktop-test"
+      }
+    },
+    {
+      "provider": "codex",
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "turn_id": "codex-turn",
+        "tool_name": "Read"
+      },
+      "expect": {
+        "sessions": {
+          "desktop-test": {
+            "state": "tool"
+          },
+          "claude-desktop-test": {
+            "state": "permission"
+          }
+        },
+        "lead": "claude-desktop-test"
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        },
+        "lead": "claude-desktop-test"
+      }
+    },
+    {
+      "event": "Stop",
+      "payload": {
+        "session_id": "desktop-test"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        },
+        "lead": "desktop-test"
+      }
+    }
+  ]
+}

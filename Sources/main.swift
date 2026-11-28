@@ -1,251 +1,6 @@
 import Cocoa
 import Darwin
 
-private enum LegacyPreferenceMigrator {
-    private static let legacyDomainNames = [
-        "io.github.pg408.codexstatusbar",
-        "com.local.codexstatusbar",
-    ]
-
-    static func migrateIfNeeded(defaults: UserDefaults = .standard,
-                                currentDomainName: String? = Bundle.main.bundleIdentifier) {
-        guard let currentDomainName else { return }
-        let currentDomain = defaults.persistentDomain(forName: currentDomainName) ?? [:]
-        guard PreferenceMigrationRules.migrationRequired(currentDomain: currentDomain) else {
-            return
-        }
-        let legacyDomains = legacyDomainNames
-            .filter { $0 != currentDomainName }
-            .compactMap { defaults.persistentDomain(forName: $0) }
-        let plan = PreferenceMigrationRules.makePlan(
-            legacyDomains: legacyDomains,
-            currentDomain: currentDomain
-        )
-        guard plan.shouldWriteMarker else { return }
-
-        for key in plan.valuesToWrite.keys.sorted() {
-            defaults.set(plan.valuesToWrite[key], forKey: key)
-        }
-        defaults.set(PreferenceMigrationRules.migrationVersion,
-                     forKey: PreferenceMigrationRules.markerKey)
-    }
-}
-
-final class SessionRowView: NSView {
-    let id: String
-    var onClick: (() -> Void)?
-    private let nameField = NSTextField(labelWithString: "")
-    private let timerField = NSTextField(labelWithString: "")
-    private let badgeView = NSImageView()
-    private let highlightView = NSVisualEffectView()
-    private let rowH: CGFloat = 24
-    private let timerW: CGFloat = 74
-    private let maxNameW: CGFloat = 230
-    private let nameX: CGFloat = 30
-    private let textH: CGFloat = 16
-    private var textY: CGFloat { (rowH - textH) / 2 }
-    private var hovered = false
-    private var badgeNormal: NSImage?
-    private var badgeSelected: NSImage?
-
-    init(id: String, width: CGFloat) {
-        self.id = id
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: rowH))
-        autoresizingMask = [.width]
-        setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-
-        highlightView.material = .selection
-        highlightView.state = .active
-        highlightView.isEmphasized = true
-        highlightView.wantsLayer = true
-        highlightView.layer?.cornerRadius = 5
-        highlightView.isHidden = true
-        addSubview(highlightView)
-
-        nameField.font = .menuFont(ofSize: 0)
-        nameField.textColor = .labelColor
-        nameField.lineBreakMode = .byTruncatingTail
-        nameField.frame = NSRect(x: nameX, y: textY, width: 150, height: textH)
-        nameField.autoresizingMask = [.maxXMargin]
-        addSubview(nameField)
-
-        timerField.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize - 2, weight: .regular)
-        timerField.textColor = .secondaryLabelColor
-        timerField.alignment = .right
-        timerField.autoresizingMask = [.minXMargin]
-        addSubview(timerField)
-
-        badgeView.imageScaling = .scaleNone
-        badgeView.autoresizingMask = [.minXMargin]
-        addSubview(badgeView)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var acceptsFirstResponder: Bool { true }
-
-    override func accessibilityPerformPress() -> Bool {
-        onClick?()
-        return true
-    }
-
-    func configure(name: String, timer: String?, badgeLabel: String,
-                   badgeNormal: NSImage?, badgeSelected: NSImage?,
-                   badgeInset: CGFloat, timerGap: CGFloat) {
-        let w = bounds.width
-        nameField.stringValue = name
-        setAccessibilityLabel(name)
-        setAccessibilityValue([timer, badgeLabel]
-            .compactMap { $0?.isEmpty == false ? $0 : nil }
-            .joined(separator: ", "))
-
-        self.badgeNormal = badgeNormal
-        self.badgeSelected = badgeSelected
-        let badge = hovered ? badgeSelected : badgeNormal
-        var badgeLeft = w - badgeInset
-        if let badge {
-            badgeView.isHidden = false
-            badgeView.image = badge
-            badgeView.frame = NSRect(x: w - badgeInset - badge.size.width,
-                                     y: (rowH - badge.size.height) / 2,
-                                     width: badge.size.width,
-                                     height: badge.size.height)
-            badgeLeft = badgeView.frame.minX
-        } else {
-            badgeView.isHidden = true
-        }
-
-        if let timer {
-            timerField.isHidden = false
-            timerField.stringValue = timer
-            timerField.frame = NSRect(x: badgeLeft - timerGap - timerW,
-                                      y: textY,
-                                      width: timerW,
-                                      height: textH)
-            nameField.frame.size.width = min(maxNameW, max(70, timerField.frame.minX - nameField.frame.minX - 8))
-        } else {
-            timerField.isHidden = true
-            nameField.frame.size.width = min(maxNameW, max(120, badgeLeft - nameField.frame.minX - 8))
-        }
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        setHover(true)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        setHover(false)
-    }
-
-    private func setHover(_ value: Bool) {
-        hovered = value
-        highlightView.isHidden = !value
-        nameField.textColor = value ? .white : .labelColor
-        timerField.textColor = value ? .white : .secondaryLabelColor
-        if !badgeView.isHidden {
-            badgeView.image = value ? badgeSelected : badgeNormal
-        }
-    }
-
-    override func layout() {
-        super.layout()
-        highlightView.frame = bounds.insetBy(dx: 5, dy: 0)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        onClick?()
-    }
-
-    override func keyDown(with event: NSEvent) {
-        if event.charactersIgnoringModifiers == "\r" || event.charactersIgnoringModifiers == " " {
-            onClick?()
-        } else {
-            super.keyDown(with: event)
-        }
-    }
-}
-
-final class SessionGroupHeaderView: NSView {
-    private let titleField = NSTextField(labelWithString: "")
-    private let countField = NSTextField(labelWithString: "")
-    private let rowH: CGFloat = 14
-    private let titleX: CGFloat = 22
-    private let rightPad: CGFloat = 14
-
-    init(title: String, count: Int, width: CGFloat) {
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: rowH))
-        autoresizingMask = [.width]
-
-        titleField.stringValue = title
-        titleField.font = .systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize - 3, weight: .regular)
-        titleField.textColor = .tertiaryLabelColor
-        titleField.lineBreakMode = .byTruncatingTail
-        titleField.allowsDefaultTighteningForTruncation = false
-        addSubview(titleField)
-
-        countField.stringValue = "\(count)"
-        countField.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize - 3, weight: .regular)
-        countField.textColor = .tertiaryLabelColor
-        countField.alignment = .right
-        addSubview(countField)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func layout() {
-        super.layout()
-        let countW: CGFloat = 26
-        countField.frame = NSRect(x: bounds.width - rightPad - countW,
-                                  y: 0,
-                                  width: countW,
-                                  height: 14)
-        titleField.frame = NSRect(x: titleX,
-                                  y: 0,
-                                  width: max(80, countField.frame.minX - titleX - 8),
-                                  height: 14)
-    }
-}
-
-final class MenuSectionHeaderView: NSView {
-    private let titleField = NSTextField(labelWithString: "")
-    private let rowH: CGFloat = 24
-    private let titleX: CGFloat = 22
-
-    init(title: String, width: CGFloat) {
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: rowH))
-        autoresizingMask = [.width]
-
-        titleField.stringValue = title
-        titleField.font = .systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize - 1, weight: .semibold)
-        titleField.textColor = .secondaryLabelColor
-        titleField.lineBreakMode = .byTruncatingTail
-        addSubview(titleField)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func layout() {
-        super.layout()
-        titleField.frame = NSRect(x: titleX,
-                                  y: (rowH - 16) / 2,
-                                  width: max(80, bounds.width - titleX - 14),
-                                  height: 16)
-    }
-}
-
 final class StatusController: NSObject, NSMenuDelegate {
     private static let mainStatusItemAutosaveName = "main-status-item-v1"
 
@@ -261,7 +16,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     enum IconStyle: String {
-        case codex
+        case `default`
         case pet
     }
 
@@ -278,11 +33,13 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let statusMenu = NSMenu()
-    let defaultStateDir = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/statusbar/state.d")
-    let defaultLegacyStatePath = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/statusbar/state.json")
+    var defaultStateDir: String { (RuntimeEnvironment.dataRoot() as NSString).appendingPathComponent("state.d") }
+    var defaultLegacyStatePath: String { (RuntimeEnvironment.dataRoot() as NSString).appendingPathComponent("state.json") }
     let defaultThreadMetadataPath = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/state_5.sqlite")
     let defaultSessionIndexPath = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/session_index.jsonl")
     let defaultGlobalStatePath = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/.codex-global-state.json")
+    let defaultClaudeMetadataPath = (NSHomeDirectory() as NSString)
+        .appendingPathComponent("Library/Application Support/Claude/claude-code-sessions")
     let pollInterval: TimeInterval = 0.4
     let maintenanceInterval: TimeInterval = 5
     let autoExitDelay: TimeInterval = 20
@@ -297,15 +54,15 @@ final class StatusController: NSObject, NSMenuDelegate {
     let statusVerticalInset: CGFloat = 2
 
     var stateDir: String {
-        ProcessInfo.processInfo.environment["CODEX_STATUSBAR_STATE_DIR"] ?? defaultStateDir
+        RuntimeEnvironment.value("STATE_DIR") ?? defaultStateDir
     }
 
     var legacyStatePath: String {
-        ProcessInfo.processInfo.environment["CODEX_STATUSBAR_STATE_PATH"] ?? defaultLegacyStatePath
+        RuntimeEnvironment.value("STATE_PATH") ?? defaultLegacyStatePath
     }
 
     var threadMetadataPath: String {
-        ProcessInfo.processInfo.environment["CODEX_STATUSBAR_THREAD_DB_PATH"] ?? defaultThreadMetadataPath
+        RuntimeEnvironment.value("THREAD_DB_PATH") ?? defaultThreadMetadataPath
     }
 
     var sessionIndexPath: String {
@@ -316,28 +73,19 @@ final class StatusController: NSObject, NSMenuDelegate {
         ProcessInfo.processInfo.environment["CODEX_GLOBAL_STATE_PATH"] ?? defaultGlobalStatePath
     }
 
+    var claudeMetadataPath: String {
+        RuntimeEnvironment.value("CLAUDE_METADATA_PATH") ?? ProcessInfo.processInfo.environment["CLAUDE_STATUSBAR_METADATA_PATH"] ?? defaultClaudeMetadataPath
+    }
+
     var pollTimer: Timer?
     var notNeededSince: Date?
 
     struct Session {
         struct FocusTarget {
             var kind: String
-            var bundleId: String
-            var appName: String
-            var url: String
-            var fallbackKind: String
-            var fallbackBundleId: String
-            var fallbackAppName: String
 
             init(object: [String: Any]?) {
                 self.kind = object?["kind"] as? String ?? "none"
-                self.bundleId = object?["bundleId"] as? String ?? ""
-                self.appName = object?["appName"] as? String ?? ""
-                self.url = object?["url"] as? String ?? ""
-                let fallback = object?["fallback"] as? [String: Any]
-                self.fallbackKind = fallback?["kind"] as? String ?? ""
-                self.fallbackBundleId = fallback?["bundleId"] as? String ?? ""
-                self.fallbackAppName = fallback?["appName"] as? String ?? ""
             }
         }
 
@@ -349,6 +97,11 @@ final class StatusController: NSObject, NSMenuDelegate {
         var threadName: String
         var project: String
         var sessionId: String
+        var provider: String
+        var hostSessionId: String
+        var completionState: String
+        var completedAt: Double
+        var taskStartedAt: Double
         var turnId: String
         var mainTurnId: String
         var notificationTurnId: String
@@ -381,6 +134,8 @@ final class StatusController: NSObject, NSMenuDelegate {
             self.threadName = object["threadName"] as? String ?? ""
             self.project = object["project"] as? String ?? ""
             self.sessionId = object["sessionId"] as? String ?? id
+            self.provider = object["provider"] as? String ?? "codex"
+            self.hostSessionId = object["hostSessionId"] as? String ?? ""
             self.turnId = object["turnId"] as? String ?? ""
             self.pid = Int32(truncatingIfNeeded: (object["pid"] as? NSNumber)?.intValue ?? 0)
             self.entrypoint = object["entrypoint"] as? String ?? ""
@@ -400,6 +155,9 @@ final class StatusController: NSObject, NSMenuDelegate {
             self.mainStartedAt = (mainFact?["startedAt"] as? NSNumber)?.doubleValue ?? 0
             self.mainTurnId = mainFact?["turnId"] as? String ?? self.turnId
             let taskRecord = object["taskRecord"] as? [String: Any]
+            self.completionState = taskRecord?["state"] as? String ?? ""
+            self.completedAt = (taskRecord?["completedAt"] as? NSNumber)?.doubleValue ?? 0
+            self.taskStartedAt = (taskRecord?["startedAt"] as? NSNumber)?.doubleValue ?? 0
             self.notificationTurnId = self.mainTurnId.isEmpty ? taskRecord?["turnId"] as? String ?? "" : self.mainTurnId
             self.started = object["started"] as? Bool ?? false
             self.startedAt = (object["startedAt"] as? NSNumber)?.doubleValue ?? 0
@@ -409,13 +167,12 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
     }
 
-    struct MenuSessionGroup {
-        let name: String
-        let sessions: [Session]
-    }
-
     var sessions: [String: Session] = [:]
     var threadMetadata: [String: ThreadMetadata] = [:]
+    var claudeThreadMetadata: [String: ClaudeSessionMetadata] = [:]
+    var claudeDeletedSessionIds: Set<String> = []
+    var claudeMissingSince: [String: Double] = [:]
+    lazy var claudeMetadataStore = ClaudeSessionMetadataStore(rootPath: claudeMetadataPath)
     lazy var threadMetadataStore = ThreadMetadataStore(sqlitePath: threadMetadataPath)
     let transcriptTurnStore = TranscriptTurnStore()
     let taskTimingStore = TaskTimingStore()
@@ -428,32 +185,24 @@ final class StatusController: NSObject, NSMenuDelegate {
     var fileMTimes: [String: Date] = [:]
     var legacyMTime: Date = .distantPast
     var codexDesktopProcessCache = TimedBooleanCache()
+    var claudeDesktopProcessCache = TimedBooleanCache()
     var desktopSessionProcessCaches: [Int32: TimedBooleanCache] = [:]
     var lastMaintenanceTickAt: TimeInterval?
     var lastObservedActiveElapsedSecond: Int?
     var lastObservedMenuSecond: Int?
     var menuIsOpen = false
     var sessionMenuItems: [(item: NSMenuItem, id: String)] = []
-    var shortcutRecorderRow: GlobalShortcutMenuRowView?
-    var globalShortcut: GlobalShortcutDefinition? = GlobalShortcutRules.defaultShortcut
-    var isRecordingGlobalShortcut = false
-    lazy var globalHotKeyRegistrar = GlobalHotKeyRegistrar { [weak self] in
-        self?.performGlobalCodexToggle()
-    }
-    lazy var globalShortcutRecordingRegistrar: ShortcutRecordingHotKeyRegistrar = {
-        let registrar = ShortcutRecordingHotKeyRegistrar()
-        registrar.onAction = { [weak self] action in
-            self?.handleGlobalShortcutRecordingAction(action)
-        }
-        return registrar
-    }()
-
     var hideIdleAfter: TimeInterval {
         let stored = UserDefaults.standard.object(forKey: "hideIdleAfter") as? Double ?? 1800
         guard stored > 0 else { return SessionStateRules.sessionRetentionAfter }
         return min(stored, SessionStateRules.sessionRetentionAfter)
     }
 
+    var activeProvider = "codex"
+    let applicationIcons = ApplicationIconStore()
+    var sessionSectionItemCount = 0
+    var displayedSections: [MenuSessionSection] = []
+    var displayedSummary = ""
     var activeLabel = ""
     var activeStartedAt: Double = 0
     var activeState: State = .idle
@@ -464,13 +213,17 @@ final class StatusController: NSObject, NSMenuDelegate {
     var showTimer = true
     var showStatusText = true
     var playNotificationSounds = true
-    var iconStyle: IconStyle = .codex
+    var iconStyle: IconStyle = .default
     var selectedPetId = ""
     lazy var pets: [PetInfo] = loadPets()
     var petImageCache: [String: NSImage] = [:]
     var lastSoundState: State = .idle
     let notificationObservationStartedAt = Date().timeIntervalSince1970
     var completionSoundObserver = CompletionSoundObserver()
+    var completionNotices = CompletionNoticeState()
+    lazy var completionUnreadStore = CompletionUnreadStore(path:
+        ((stateDir as NSString).deletingLastPathComponent as NSString).appendingPathComponent("unread-completions.json"))
+    var codexReadThreadIds: Set<String> = []
     lazy var bundledCodexTemplateIcon: NSImage? = loadBundledCodexTemplateIcon()
     let statusBitmapRenderer = StatusItemBitmapRenderer()
 
@@ -487,6 +240,12 @@ final class StatusController: NSObject, NSMenuDelegate {
 
         statusItem.autosaveName = Self.mainStatusItemAutosaveName
         LegacyPreferenceMigrator.migrateIfNeeded()
+        stopLegacyStatusBar()
+        _ = StateDirectoryMigrator.migrateIfNeeded(
+            sourceDirectory: (NSHomeDirectory() as NSString).appendingPathComponent(".codex/statusbar/state.d"),
+            targetDirectory: stateDir
+        )
+        completionNotices.unread = completionUnreadStore.load()
 
         let defaults = UserDefaults.standard
         if defaults.object(forKey: "showTimer") != nil {
@@ -499,21 +258,17 @@ final class StatusController: NSObject, NSMenuDelegate {
             playNotificationSounds = defaults.bool(forKey: "playNotificationSounds")
         }
         if let rawIconStyle = defaults.string(forKey: "iconStyle"),
-           let savedIconStyle = IconStyle(rawValue: rawIconStyle) {
+           let savedIconStyle = IconStyle(rawValue: PreferenceMigrationRules.normalizedIconStyle(rawIconStyle)) {
             iconStyle = savedIconStyle
         }
         selectedPetId = defaults.string(forKey: "selectedPetId") ?? ""
-        globalShortcut = GlobalShortcutPreferences.load(defaults: defaults)
-        if !globalHotKeyRegistrar.register(globalShortcut) {
-            globalShortcut = nil
-        }
 
         statusMenu.delegate = self
         statusItem.menu = statusMenu
         statusItem.isVisible = true
         if let button = statusItem.button {
             button.imageScaling = .scaleProportionallyDown
-            button.toolTip = "Codex Status Bar"
+            button.toolTip = "Agent Status Bar"
         }
 
         render(state: .idle, label: "", startedAt: 0)
@@ -541,12 +296,12 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
-        shortcutRecorderRow = nil
         sessionMenuItems.removeAll()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
+        sessionSectionItemCount = 0
         sessionMenuItems.removeAll()
         _ = reloadSessions()
         refreshThreadMetadata()
@@ -555,7 +310,6 @@ final class StatusController: NSObject, NSMenuDelegate {
         refreshEffectiveSessionStates(codexRunning: codexRunning)
 
         addSessionsSection(to: menu)
-        addGlobalShortcutSection(to: menu)
 
         let timerItem = NSMenuItem(title: "Show Timer", action: #selector(toggleTimer), keyEquivalent: "")
         timerItem.target = self
@@ -596,10 +350,10 @@ final class StatusController: NSObject, NSMenuDelegate {
 
         let appearanceItem = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
         let appearanceMenu = NSMenu()
-        let codexItem = NSMenuItem(title: "Codex", action: #selector(useCodexIconStyle), keyEquivalent: "")
-        codexItem.target = self
-        codexItem.state = iconStyle == .codex ? .on : .off
-        appearanceMenu.addItem(codexItem)
+        let defaultItem = NSMenuItem(title: "Default", action: #selector(useDefaultIconStyle), keyEquivalent: "")
+        defaultItem.target = self
+        defaultItem.state = iconStyle == .default ? .on : .off
+        appearanceMenu.addItem(defaultItem)
 
         if !pets.isEmpty {
             appearanceMenu.addItem(.separator())
@@ -626,86 +380,75 @@ final class StatusController: NSObject, NSMenuDelegate {
         diagnosticsItem.submenu = diagnosticsMenu
         menu.addItem(diagnosticsItem)
 
-        let aboutItem = NSMenuItem(title: "About Codex Status Bar...", action: #selector(showAbout), keyEquivalent: "")
+        let aboutItem = NSMenuItem(title: "About Agent Status Bar...", action: #selector(showAbout), keyEquivalent: "")
         aboutItem.target = self
         menu.addItem(aboutItem)
 
         menu.addItem(.separator())
 
-        let quitItem = NSMenuItem(title: "Quit Codex Status Bar", action: #selector(quit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit Agent Status Bar", action: #selector(quit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
     }
 
     func header(_ title: String) -> NSMenuItem {
         let item = NSMenuItem()
-        item.view = MenuSectionHeaderView(title: title, width: 310)
+        item.view = MenuSectionHeaderView(title: title, width: 360)
         return item
     }
 
-    func addSessionsSection(to menu: NSMenu) {
-        menu.addItem(header("Sessions"))
-        let visible = visibleMenuSessions()
-        if visible.isEmpty {
-            let empty = NSMenuItem(title: "No active Codex sessions", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            menu.addItem(empty)
-        } else {
-            for group in groupedMenuSessions(visible) {
-                let headerView = SessionGroupHeaderView(title: group.name, count: group.sessions.count, width: 310)
-                let headerItem = NSMenuItem()
-                headerItem.view = headerView
-                menu.addItem(headerItem)
-
-                for session in group.sessions {
-                    let row = SessionRowView(id: session.id, width: 310)
-                    configureSessionRow(row, session)
-                    let item = NSMenuItem()
-                    item.view = row
-                    row.onClick = { [weak self, weak menu] in
-                        menu?.cancelTracking()
-                        self?.openSession(session)
-                    }
-                    menu.addItem(item)
-                    sessionMenuItems.append((item, session.id))
-                }
-            }
-        }
-        menu.addItem(.separator())
+    func menuSnapshots(_ visible: [Session]) -> [MenuSessionSnapshot] {
+        visible.map { MenuSessionSnapshot(id: $0.id, project: $0.project, state: $0.effectiveState.rawValue,
+                                         unread: completionNotices.unread[$0.id] != nil) }
     }
 
-    func addGlobalShortcutSection(to menu: NSMenu) {
-        let commandRow = GlobalShortcutMenuRowView(
-            title: codexVisibilityCommandTitle(),
-            shortcut: globalShortcut,
-            role: .command,
-            width: 310
-        )
-        let commandItem = NSMenuItem()
-        commandItem.view = commandRow
-        commandRow.onAction = { [weak self, weak menu] in
-            menu?.cancelTracking()
-            self?.performGlobalCodexToggle()
+    func addSessionsSection(to menu: NSMenu) {
+        let visible = visibleMenuSessions()
+        let snapshots = menuSnapshots(visible)
+        displayedSections = SessionMenuRules.sections(snapshots)
+        displayedSummary = SessionMenuRules.summary(snapshots)
+        var index = 0
+        func insert(_ item: NSMenuItem) {
+            menu.insertItem(item, at: index)
+            index += 1
         }
-        menu.addItem(commandItem)
-
-        let recorderRow = GlobalShortcutMenuRowView(
-            title: globalShortcut == nil ? "Set Shortcut..." : "Change Shortcut...",
-            shortcut: globalShortcut,
-            role: .recorder,
-            width: 310
-        )
-        let recorderItem = NSMenuItem()
-        recorderItem.view = recorderRow
-        recorderRow.onRecordingRequested = { [weak self, weak menu] in
-            menu?.cancelTrackingWithoutAnimation()
-            DispatchQueue.main.async {
-                self?.beginGlobalShortcutRecording()
+        let summary = NSMenuItem(title: displayedSummary, action: nil, keyEquivalent: "")
+        summary.isEnabled = false
+        insert(summary)
+        let byId = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
+        var hasSessionsHeading = false
+        if visible.isEmpty {
+            insert(header("Sessions"))
+            let empty = NSMenuItem(title: "No active agent sessions", action: nil, keyEquivalent: "")
+            empty.isEnabled = false
+            insert(empty)
+        }
+        for section in displayedSections {
+            if section.title == "Needs You" && section.ids.allSatisfy({ byId[$0].map { SessionMenuRules.needsYou($0.effectiveState.rawValue) } ?? false }) {
+                insert(header("Needs You"))
+            } else {
+                if !hasSessionsHeading { insert(header("Sessions")); hasSessionsHeading = true }
+                let item = NSMenuItem()
+                item.view = SessionGroupHeaderView(title: section.title, count: section.ids.count, width: 360)
+                insert(item)
+            }
+            for id in section.ids {
+                guard let session = byId[id] else { continue }
+                let row = SessionRowView(id: id, width: 360)
+                configureSessionRow(row, session)
+                let item = NSMenuItem()
+                item.view = row
+                row.onClick = { [weak self, weak menu] in
+                    menu?.cancelTracking()
+                    self?.markCompletionRead(id)
+                    if let session = self?.sessions[id] { self?.openSession(session) }
+                }
+                insert(item)
+                sessionMenuItems.append((item, id))
             }
         }
-        shortcutRecorderRow = recorderRow
-        menu.addItem(recorderItem)
-        menu.addItem(.separator())
+        insert(.separator())
+        sessionSectionItemCount = index
     }
 
     @objc func toggleTimer() {
@@ -730,8 +473,8 @@ final class StatusController: NSObject, NSMenuDelegate {
         UserDefaults.standard.set(seconds, forKey: "hideIdleAfter")
     }
 
-    @objc func useCodexIconStyle() {
-        setIconStyle(.codex)
+    @objc func useDefaultIconStyle() {
+        setIconStyle(.default)
     }
 
     func setIconStyle(_ style: IconStyle) {
@@ -769,7 +512,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     @objc func showAbout() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "Codex Status Bar",
+            .applicationName: "Agent Status Bar",
             .version: "",
         ])
     }
@@ -778,78 +521,9 @@ final class StatusController: NSObject, NSMenuDelegate {
         NSApp.terminate(nil)
     }
 
-    func replaceGlobalShortcut(with shortcut: GlobalShortcutDefinition?) -> Bool {
-        guard globalHotKeyRegistrar.register(shortcut) else {
-            _ = globalHotKeyRegistrar.register(globalShortcut)
-            return false
-        }
-        globalShortcut = shortcut
-        GlobalShortcutPreferences.save(shortcut)
-        shortcutRecorderRow?.setShortcut(shortcut)
-        return true
-    }
-
-    func beginGlobalShortcutRecording() {
-        guard !isRecordingGlobalShortcut else { return }
-        globalHotKeyRegistrar.unregister()
-        guard globalShortcutRecordingRegistrar.start() else {
-            _ = globalHotKeyRegistrar.register(globalShortcut)
-            return
-        }
-        isRecordingGlobalShortcut = true
-        applyTitle()
-    }
-
-    func handleGlobalShortcutRecordingAction(_ action: ShortcutRecordingHotKeyRegistrar.Action) {
-        guard isRecordingGlobalShortcut else { return }
-        globalShortcutRecordingRegistrar.stop()
-        isRecordingGlobalShortcut = false
-        switch action {
-        case .cancel:
-            _ = globalHotKeyRegistrar.register(globalShortcut)
-        case .disable:
-            _ = replaceGlobalShortcut(with: nil)
-        case let .capture(shortcut):
-            _ = replaceGlobalShortcut(with: shortcut)
-        }
-        applyTitle()
-    }
-
-    func codexVisibilityCommandTitle() -> String {
-        let app = runningCodexDesktopApplication()
-        let action = GlobalShortcutRules.visibilityAction(
-            isRunning: app != nil,
-            isFrontmost: app?.isActive == true
-        )
-        return action == .hide ? "Hide Codex" : "Show Codex"
-    }
-
-    func performGlobalCodexToggle() {
-        let application = runningCodexDesktopApplication()
-        let action = GlobalShortcutRules.visibilityAction(
-            isRunning: application != nil,
-            isFrontmost: application?.isActive == true
-        )
-        switch action {
-        case .hide:
-            application?.hide()
-        case .activate:
-            application?.unhide()
-            application?.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
-        case .launch:
-            openCodex()
-        }
-    }
-
-    func runningCodexDesktopApplication() -> NSRunningApplication? {
-        let applications = NSRunningApplication.runningApplications(
-            withBundleIdentifier: "com.openai.codex"
-        ).filter { !$0.isTerminated }
-        return applications.first(where: \.isActive) ?? applications.first
-    }
-
     func tick() {
         let now = Date().timeIntervalSince1970
+        let previousNotices = completionNotices
         let sessionsChanged = reloadSessions()
         let activeElapsedSecond = showTimer ? currentElapsedSeconds() : nil
         let activeTimerSecondChanged = PollingRules.secondChanged(
@@ -881,24 +555,23 @@ final class StatusController: NSObject, NSMenuDelegate {
             maintenanceDue: maintenanceDue,
             menuIsOpen: menuIsOpen
         )
-        guard decision.shouldEvaluate || decision.shouldRefreshMetadata ||
-                decision.shouldRefreshMenu || decision.shouldRunMaintenance else {
-            return
-        }
-
         if decision.shouldRefreshMetadata {
             refreshThreadMetadata()
             applyArchivedThreadOverlay()
         }
+        updateCompletionNotices(now: now)
+        let noticesChanged = previousNotices != completionNotices
+        guard decision.shouldEvaluate || decision.shouldRefreshMetadata ||
+                decision.shouldRefreshMenu || decision.shouldRunMaintenance || noticesChanged else { return }
 
         let codexRunning = codexDesktopProcessExists(now: now)
-        if decision.shouldEvaluate {
+        if decision.shouldEvaluate || noticesChanged {
             evaluate(codexRunning: codexRunning)
         }
         if decision.shouldRunMaintenance {
             evaluateAutoExit(codexRunning: codexRunning)
         }
-        if decision.shouldRefreshMenu {
+        if decision.shouldRefreshMenu || (menuIsOpen && noticesChanged) {
             refreshOpenMenuRows(codexRunning: codexRunning)
         }
     }
@@ -963,11 +636,22 @@ final class StatusController: NSObject, NSMenuDelegate {
                 state: session.mainState.rawValue,
                 timestamp: session.ts,
                 turnId: session.notificationTurnId,
-                completedAt: session.mainState == .done ? taskTimingStore.completionTimestamp(
-                    transcript: session.transcript, turnId: session.notificationTurnId
-                ) : 0
+                completedAt: completionTimestamp(for: session)
             ))
         })
+    }
+
+    func completionTimestamp(for session: Session) -> Double {
+        guard session.mainState == .done, !isDeletedThread(session), !isDisappearedClaudeSession(session) else { return 0 }
+        if session.provider == "claude" {
+            guard session.completionState == "completed",
+                  transcriptTerminalState(session.transcript, after: session.taskStartedAt,
+                                          provider: "claude", turnId: session.notificationTurnId) != .interrupted else {
+                return 0
+            }
+            return session.completedAt
+        }
+        return taskTimingStore.completionTimestamp(transcript: session.transcript, turnId: session.notificationTurnId)
     }
 
     @discardableResult
@@ -979,18 +663,81 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func playCompletionSoundIfNeeded() {
-        let hasNewCompletion = completionSoundObserver.consume(
+        if !completionSoundObserver.unconsumedKeys(notificationSnapshots(),
+            observationStartedAt: notificationObservationStartedAt).isEmpty {
+            // 删除与完成可能同时到达：先更新删除证据，再消费声音和未读事件。
+            refreshThreadMetadata()
+        }
+        let newKeys = completionSoundObserver.consumeKeys(
             notificationSnapshots(),
             observationStartedAt: notificationObservationStartedAt
         )
-        guard playNotificationSounds, hasNewCompletion else { return }
+        if !newKeys.isEmpty {
+            updateCompletionNotices(newKeys: newKeys)
+        }
+        guard playNotificationSounds, !newKeys.isEmpty else { return }
         playSystemSound(named: "Glass")
     }
 
+    func completionNoticeSessions() -> [CompletionNoticeSession] {
+        sessions.values.map { session in
+            CompletionNoticeSession(id: session.id, provider: session.provider,
+                cliSessionId: session.sessionId.isEmpty ? session.id : session.sessionId,
+                isCLI: surfaceTag(for: session) == "CLI", name: sessionName(for: session),
+                state: session.mainState.rawValue, turnId: session.notificationTurnId,
+                completedAt: completionTimestamp(for: session),
+                hostSessionId: ClaudeSessionMetadataRules.normalizedHostId(session.hostSessionId) ?? session.hostSessionId)
+        }
+    }
+
+    func updateCompletionNotices(newKeys: Set<String> = [], clickedId: String? = nil,
+                                 now: Double = Date().timeIntervalSince1970) {
+        let focusedAt = sessions.values.filter { $0.provider == "claude" }.reduce(into: [String: Double]()) { result, session in
+            let host = ClaudeSessionMetadataRules.normalizedHostId(session.hostSessionId) ?? session.hostSessionId
+            result[host] = max(result[host] ?? 0, claudeThreadMetadata[session.id]?.lastFocusedAt ?? 0)
+        }
+        let context = CompletionReadContext(
+            claudeFocusedAt: focusedAt,
+            latestClaudeSessionId: claudeMetadataStore.latestFocusedSessionId,
+            claudeIsFrontmost: NSWorkspace.shared.frontmostApplication?.bundleIdentifier == "com.anthropic.claudefordesktop",
+            codexReadIds: codexReadThreadIds)
+        let next = CompletionNoticeRules.update(completionNotices, sessions: completionNoticeSessions(),
+            newCompletionKeys: newKeys, clickedId: clickedId, context: context, now: now)
+        if next.unread != completionNotices.unread { completionUnreadStore.save(next.unread) }
+        completionNotices = next
+    }
+
+    func markCompletionRead(_ id: String) {
+        updateCompletionNotices(clickedId: id)
+        applyTitle()
+    }
+
     func refreshThreadMetadata() {
-        let ids = sessions.values.map { $0.sessionId.isEmpty ? $0.id : $0.sessionId }
+        let ids = sessions.values.filter { $0.provider != "claude" }
+            .map { $0.sessionId.isEmpty ? $0.id : $0.sessionId }
         threadMetadata = threadMetadataStore.metadata(for: ids)
+        codexReadThreadIds = threadMetadataStore.readThreadIds(for: ids)
+        refreshClaudeSessionMetadata()
         refreshV2SubagentStates()
+    }
+
+    func refreshClaudeSessionMetadata(now: Double = Date().timeIntervalSince1970) {
+        let references = sessions.values.filter { $0.provider == "claude" }.map {
+            ClaudeSessionReference(id: $0.id, hostSessionId: $0.hostSessionId, cliSessionId: $0.sessionId)
+        }
+        guard !references.isEmpty else { claudeThreadMetadata = [:]; claudeMissingSince = [:]; return }
+        let snapshot = claudeMetadataStore.snapshot(for: references)
+        claudeMissingSince = ClaudeSessionMetadataRules.missingObservations(previous: claudeMissingSince,
+            missingIds: snapshot.missingIds, directoryReadable: snapshot.directoryReadable, now: now)
+        guard snapshot.directoryReadable else { return }
+        claudeThreadMetadata = snapshot.metadata
+        claudeDeletedSessionIds = snapshot.deletedIds
+        removeDeletedSessions()
+    }
+
+    func isDisappearedClaudeSession(_ session: Session, now: Double = Date().timeIntervalSince1970) -> Bool {
+        session.provider == "claude" && ClaudeSessionMetadataRules.shouldHideMissing(
+            since: claudeMissingSince[session.id], now: now, state: session.effectiveState.rawValue)
     }
 
     @discardableResult
@@ -1003,7 +750,11 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func removeDeletedSessions() {
-        for session in sessions.values where isDeletedThread(session) {
+        let deleted = sessions.values.filter { isDeletedThread($0) }
+        let next = CompletionNoticeRules.removingSessions(Set(deleted.map(\.id)), from: completionNotices)
+        if next.unread != completionNotices.unread { completionUnreadStore.save(next.unread) }
+        completionNotices = next
+        for session in deleted {
             removeDeadSession(session.id)
         }
         for id in deletedSessionIds where FileManager.default.fileExists(atPath: statePathForSession(id)) {
@@ -1013,7 +764,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func refreshV2SubagentStates() {
         taskTimingStore.retain(paths: Set(sessions.values.map(\.transcript)))
-        let candidates = sessions.values.filter { isActiveState($0.state) }
+        let candidates = sessions.values.filter { $0.provider != "claude" && isActiveState($0.state) }
         let parentIds = candidates.map { $0.sessionId.isEmpty ? $0.id : $0.sessionId }
         let childrenByParent = threadMetadataStore.subagentThreads(for: parentIds)
         var activeBySessionId: [String: Double] = [:]
@@ -1044,10 +795,12 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func isArchivedThread(_ session: Session) -> Bool {
         let id = session.sessionId.isEmpty ? session.id : session.sessionId
+        if session.provider == "claude" { return claudeThreadMetadata[session.id]?.isArchived == true }
         return threadMetadata[id]?.archived == true
     }
 
     func isDeletedThread(_ session: Session) -> Bool {
+        if session.provider == "claude" { return claudeDeletedSessionIds.contains(session.id) }
         let id = session.sessionId.isEmpty ? session.id : session.sessionId
         return deletedSessionIds.contains(id)
     }
@@ -1081,6 +834,13 @@ final class StatusController: NSObject, NSMenuDelegate {
         object["started"] = false
         object["startedAt"] = 0
         object["ts"] = now
+        if session.provider == "claude" {
+            object["taskRecord"] = nil
+            object["statusFacts"] = [
+                "main": ["state": "done", "label": "", "tool": "", "turnId": "", "startedAt": 0],
+                "subagents": [:], "pendingUserInputs": [:],
+            ] as [String: Any]
+        }
 
         guard let output = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]) else {
             return
@@ -1138,11 +898,13 @@ final class StatusController: NSObject, NSMenuDelegate {
             let rightPriority = priority(of: right.effectiveState)
             return leftPriority == rightPriority ? left.ts < right.ts : leftPriority < rightPriority
         }) else {
+            activeProvider = "codex"
             logRender(state: .idle, label: "", startedAt: 0)
             render(state: .idle, label: "", startedAt: 0)
             return
         }
 
+        activeProvider = lead.provider
         let state = lead.effectiveState
         let label = statusLabel(for: lead)
         let startedAt = state == .thinking || state == .tool || state == .compacting ?
@@ -1179,6 +941,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func refreshEffectiveSessionStates(codexRunning: Bool) {
         let now = Date().timeIntervalSince1970
+        let claudeRunning = claudeDesktopProcessExists(now: now)
         var presentedV2Subagents: Set<String> = []
         for id in Array(sessions.keys) {
             guard var session = sessions[id] else { continue }
@@ -1201,7 +964,8 @@ final class StatusController: NSObject, NSMenuDelegate {
                 for: session,
                 state: restoreMain ? session.mainState : session.state,
                 now: now,
-                codexRunning: codexRunning
+                codexRunning: codexRunning,
+                claudeRunning: claudeRunning
             )
             if SessionStateRules.shouldPresentV2Subagent(
                 activity: session.activity,
@@ -1289,6 +1053,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func isDisplayableSession(_ session: Session) -> Bool {
         !isDeletedThread(session) &&
+            !isDisappearedClaudeSession(session) &&
             !isArchivedThread(session) &&
             session.sessionKind != "commit-message" &&
             !isSuppressedSession(session)
@@ -1298,7 +1063,9 @@ final class StatusController: NSObject, NSMenuDelegate {
         let id = session.sessionId.isEmpty ? session.id : session.sessionId
         return SessionVisibilityRules.shouldSuppress(
             transcript: session.transcript,
-            isInSessionIndex: indexedSessionIds.contains(id)
+            isInSessionIndex: indexedSessionIds.contains(id),
+            provider: session.provider,
+            hostSessionId: session.hostSessionId
         )
     }
 
@@ -1310,36 +1077,22 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func isSideChatSession(_ session: Session) -> Bool {
-        session.threadName.trimmingCharacters(in: .whitespacesAndNewlines) == "Side Chat"
+        session.provider != "claude" &&
+            session.threadName.trimmingCharacters(in: .whitespacesAndNewlines) == "Side Chat"
     }
 
     func isRestingMenuState(_ session: Session) -> Bool {
         priority(of: session.effectiveState) == 0
     }
 
-    func groupedMenuSessions(_ visible: [Session]) -> [MenuSessionGroup] {
-        var order: [String] = []
-        var grouped: [String: [Session]] = [:]
-
-        for session in visible {
-            let name = sessionGroupName(for: session)
-            if grouped[name] == nil {
-                order.append(name)
-                grouped[name] = []
-            }
-            grouped[name]?.append(session)
-        }
-
-        return order.map { MenuSessionGroup(name: $0, sessions: grouped[$0] ?? []) }
-    }
-
-    func sessionGroupName(for session: Session) -> String {
-        let project = session.project.trimmingCharacters(in: .whitespacesAndNewlines)
-        return project.isEmpty ? "Other" : project
-    }
-
     func refreshOpenMenuRows(codexRunning: Bool) {
         refreshEffectiveSessionStates(codexRunning: codexRunning)
+        let snapshots = menuSnapshots(visibleMenuSessions())
+        if SessionMenuRules.sections(snapshots) != displayedSections || SessionMenuRules.summary(snapshots) != displayedSummary {
+            for _ in 0..<sessionSectionItemCount where statusMenu.numberOfItems > 0 { statusMenu.removeItem(at: 0) }
+            sessionMenuItems.removeAll()
+            addSessionsSection(to: statusMenu)
+        }
         for (item, id) in sessionMenuItems {
             guard let session = sessions[id], let row = item.view as? SessionRowView else { continue }
             configureSessionRow(row, session)
@@ -1347,18 +1100,18 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func configureSessionRow(_ row: SessionRowView, _ session: Session) {
-        let tag = surfaceTag(for: session)
-        let running = sessionBadgeIsRunning(session)
-        row.configure(name: sessionName(for: session),
-                      timer: sessionTimer(for: session),
-                      badgeLabel: tag,
-                      badgeNormal: tag.isEmpty ? nil : badgeImage(tag, running: running),
-                      badgeSelected: tag.isEmpty ? nil : badgeImage(tag, selected: true),
-                      badgeInset: 12,
-                      timerGap: 10)
+        row.configure(name: sessionName(for: session), timer: sessionTimer(for: session),
+                      provider: session.provider, sourceIcon: applicationIcons.image(provider: session.provider),
+                      status: SessionMenuRules.status(state: session.effectiveState.rawValue, label: statusLabel(for: session),
+                                                     unread: completionNotices.unread[session.id] != nil),
+                      isCLI: surfaceTag(for: session) == "CLI", unread: completionNotices.unread[session.id] != nil)
     }
 
     func sessionName(for session: Session) -> String {
+        if session.provider == "claude", let metadata = claudeThreadMetadata[session.id] {
+            let title = metadata.displayTitle(fallback: session.threadName)
+            return title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? defaultThreadName : title
+        }
         let threadName = session.threadName.trimmingCharacters(in: .whitespacesAndNewlines)
         return threadName.isEmpty ? defaultThreadName : threadName
     }
@@ -1375,60 +1128,9 @@ final class StatusController: NSObject, NSMenuDelegate {
         SessionStateRules.isLongRunningTool(state: session.effectiveState.rawValue, ts: session.ts, now: now)
     }
 
-    func sessionBadgeIsRunning(_ session: Session) -> Bool {
-        session.effectiveState == .thinking || session.effectiveState == .tool ||
-            session.effectiveState == .compacting || session.effectiveState == .needsInput
-    }
-
     func surfaceTag(for session: Session) -> String {
-        let target = focusTarget(for: session)
-        if target.kind == "bundle" || target.kind == "url" {
-            return "APP"
-        }
-        if target.kind == "app" || session.entrypoint == "cli" || !session.termProgram.isEmpty {
-            return "CLI"
-        }
-        return ""
-    }
-
-    func badgeImage(_ text: String, running: Bool = false, selected: Bool = false) -> NSImage {
-        let string = text as NSString
-        let font = NSFont.monospacedSystemFont(ofSize: 9.5, weight: .semibold)
-        let pad: CGFloat = 7
-        let height: CGFloat = 15
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        let bg: NSColor
-        let fg: NSColor
-        if selected {
-            bg = NSColor.white.withAlphaComponent(0.22)
-            fg = .white
-        } else if running {
-            bg = .controlAccentColor
-            fg = .white
-        } else {
-            bg = (dark ? NSColor.white : NSColor.black).withAlphaComponent(dark ? 0.14 : 0.10)
-            fg = .secondaryLabelColor
-        }
-        let width = ceil(string.size(withAttributes: [.font: font]).width) + pad * 2
-        return NSImage(size: NSSize(width: width, height: height), flipped: false) { rect in
-            bg.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: height / 2, yRadius: height / 2).fill()
-            let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: fg]
-            let textSize = string.size(withAttributes: attrs)
-            string.draw(at: NSPoint(x: (rect.width - textSize.width) / 2,
-                                    y: (rect.height - textSize.height) / 2 - 1),
-                        withAttributes: attrs)
-            return true
-        }
-    }
-
-    func symbolImage(_ name: String, tint: NSColor? = nil) -> NSImage? {
-        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
-        if let tint {
-            return image.withSymbolConfiguration(NSImage.SymbolConfiguration(paletteColors: [tint]))
-        }
-        image.isTemplate = true
-        return image
+        SessionMenuRules.surfaceTag(provider: session.provider, desktop: isDesktopSession(session),
+            cli: session.entrypoint == "cli" || !session.termProgram.isEmpty || session.focusTarget.kind == "app")
     }
 
     func elapsed(_ seconds: Int) -> String {
@@ -1438,6 +1140,13 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func openSession(_ session: Session) {
+        if session.provider == "claude" {
+            refreshClaudeSessionMetadata()
+            guard !isDeletedThread(session), !isDisappearedClaudeSession(session) else { return }
+            guard let url = SessionVisibilityRules.claudeThreadURL(hostSessionId: session.hostSessionId) else { return }
+            NSWorkspace.shared.open(url)
+            return
+        }
         let threadId = session.sessionId.isEmpty ? session.id : session.sessionId
         guard !isDeletedThread(session),
               UUID(uuidString: threadId) != nil,
@@ -1446,36 +1155,8 @@ final class StatusController: NSObject, NSMenuDelegate {
         NSWorkspace.shared.open(url)
     }
 
-    func focusTarget(for session: Session) -> Session.FocusTarget {
-        if session.focusTarget.kind != "none" {
-            return session.focusTarget
-        }
-        let surface = session.entrypoint.lowercased()
-        if surface == "codex-desktop" || surface == "desktop" || surface == "app" {
-            return desktopThreadTarget(for: session)
-        }
-        if surface == "cli", !session.termProgram.isEmpty {
-            return Session.FocusTarget(object: ["kind": "app", "appName": terminalAppName(for: session.termProgram)])
-        }
-        if isCodexDesktopProcess(pid: session.pid) {
-            return desktopThreadTarget(for: session)
-        }
-        return Session.FocusTarget(object: ["kind": "none"])
-    }
-
-    func desktopThreadTarget(for session: Session) -> Session.FocusTarget {
-        let threadId = session.sessionId.isEmpty ? session.id : session.sessionId
-        guard !threadId.isEmpty else {
-            return Session.FocusTarget(object: ["kind": "bundle", "bundleId": "com.openai.codex"])
-        }
-        return Session.FocusTarget(object: [
-            "kind": "url",
-            "url": "codex://threads/\(threadId)",
-            "fallback": ["kind": "bundle", "bundleId": "com.openai.codex"],
-        ])
-    }
-
     func isDesktopSession(_ session: Session) -> Bool {
+        if session.provider == "claude" { return true }
         if session.focusTarget.kind == "bundle" || session.focusTarget.kind == "url" {
             return true
         }
@@ -1484,58 +1165,6 @@ final class StatusController: NSObject, NSMenuDelegate {
             return true
         }
         return isCodexDesktopProcess(pid: session.pid)
-    }
-
-    func openCodex(bundleId: String = "com.openai.codex") {
-        let workspace = NSWorkspace.shared
-        if let url = workspace.urlForApplication(withBundleIdentifier: bundleId.isEmpty ? "com.openai.codex" : bundleId) {
-            workspace.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
-        } else if FileManager.default.fileExists(atPath: "/Applications/ChatGPT.app") {
-            workspace.open(URL(fileURLWithPath: "/Applications/ChatGPT.app"))
-        } else {
-            workspace.open(URL(fileURLWithPath: "/Applications/Codex.app"))
-        }
-    }
-
-    func openURLTarget(_ target: Session.FocusTarget) {
-        if let url = URL(string: target.url), NSWorkspace.shared.open(url) {
-            return
-        }
-        openFallbackTarget(target)
-    }
-
-    func openFallbackTarget(_ target: Session.FocusTarget) {
-        switch target.fallbackKind {
-        case "bundle":
-            openCodex(bundleId: target.fallbackBundleId)
-        case "app":
-            openApplication(named: target.fallbackAppName)
-        default:
-            openCodex()
-        }
-    }
-
-    func terminalAppName(for termProgram: String) -> String {
-        switch termProgram {
-        case "Apple_Terminal":
-            return "Terminal"
-        case "iTerm.app":
-            return "iTerm"
-        case "WarpTerminal":
-            return "Warp"
-        case "vscode":
-            return "Visual Studio Code"
-        default:
-            return termProgram
-        }
-    }
-
-    func openApplication(named app: String) {
-        guard !app.isEmpty else { return }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = ["-a", app]
-        try? process.run()
     }
 
     func isCodexDesktopProcess(pid: Int32) -> Bool {
@@ -1570,15 +1199,23 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
     }
 
+    func stopLegacyStatusBar() {
+        for app in NSWorkspace.shared.runningApplications where LegacyApplicationRules.shouldTerminate(
+            bundleIdentifier: app.bundleIdentifier ?? "", appName: app.bundleURL?.lastPathComponent ?? "",
+            executableName: app.executableURL?.lastPathComponent ?? "", pid: app.processIdentifier,
+            currentPid: ProcessInfo.processInfo.processIdentifier
+        ) { app.terminate() }
+    }
+
     func scheduleStartupHookRepair() {
-        guard ProcessInfo.processInfo.environment["CODEX_STATUSBAR_DISABLE_SELF_REPAIR"] != "1" else { return }
+        guard RuntimeEnvironment.value("DISABLE_SELF_REPAIR") != "1" else { return }
         DispatchQueue.global(qos: .utility).async { [weak self] in
             self?.runHookInstaller()
         }
     }
 
     func installerPath() -> String {
-        (Bundle.main.resourcePath ?? "").appending("/install-codex-statusbar.js")
+        (Bundle.main.resourcePath ?? "").appending("/install-agent-statusbar.js")
     }
 
     func runHookInstaller() {
@@ -1670,13 +1307,22 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
     }
 
-    func evaluateAutoExit(codexRunning: Bool) {
-        guard ProcessInfo.processInfo.environment["CODEX_STATUSBAR_DISABLE_AUTO_EXIT"] != "1" else { return }
-        guard globalShortcut == nil else {
-            notNeededSince = nil
-            return
+    func claudeDesktopProcessExists(now: TimeInterval = Date().timeIntervalSince1970) -> Bool {
+        var cache = claudeDesktopProcessCache
+        let result = cache.resolve(now: now, ttl: maintenanceInterval) {
+            NSWorkspace.shared.runningApplications.contains {
+                !$0.isTerminated && SessionStateRules.isClaudeDesktopApplication(bundleIdentifier: $0.bundleIdentifier ?? "")
+            }
         }
-        if codexRunning || hasLiveSession() {
+        claudeDesktopProcessCache = cache
+        return result
+    }
+
+    func evaluateAutoExit(codexRunning: Bool) {
+        guard RuntimeEnvironment.value("DISABLE_AUTO_EXIT") != "1" else { return }
+        if SessionStateRules.shouldKeepRunning(
+            codexRunning: codexRunning, claudeRunning: claudeDesktopProcessExists(), hasLiveSession: hasLiveSession()
+        ) {
             notNeededSince = nil
             return
         }
@@ -1692,17 +1338,25 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func effectiveState(for session: Session, now: Double, codexRunning: Bool) -> State {
-        effectiveState(for: session, state: session.state, now: now, codexRunning: codexRunning)
+        effectiveState(for: session, state: session.state, now: now, codexRunning: codexRunning,
+                       claudeRunning: claudeDesktopProcessExists())
     }
 
     func effectiveState(
         for session: Session,
         state: State,
         now: Double,
-        codexRunning: Bool
+        codexRunning: Bool,
+        claudeRunning: Bool = false
     ) -> State {
         let isDesktop = isDesktopSession(session)
         let hasLivePid = !isDesktop && session.pid > 0 && pidAlive(session.pid)
+        let terminalState = transcriptTerminalState(
+            session.transcript, after: session.ts, provider: session.provider, turnId: session.mainTurnId
+        )
+        if session.provider == "claude", terminalState == .interrupted {
+            clearInterruptedClaudeTools(session)
+        }
         let state = SessionStateRules.effectiveState(SessionStateRuleInput(
             state: state.rawValue,
             startedAt: session.startedAt,
@@ -1710,18 +1364,49 @@ final class StatusController: NSObject, NSMenuDelegate {
             isDesktop: isDesktop,
             codexRunning: codexRunning,
             hasLivePid: hasLivePid,
-            transcriptTerminalState: transcriptTerminalState(
-                session.transcript,
-                after: session.ts
-            ),
-            now: now
+            transcriptTerminalState: terminalState,
+            now: now,
+            provider: session.provider,
+            claudeRunning: claudeRunning
         ))
         return State(rawValue: state) ?? session.state
     }
 
-    func transcriptTerminalState(_ path: String, after stateTimestamp: Double) -> TranscriptTerminalState {
+    func clearInterruptedClaudeTools(_ session: Session) {
+        guard session.provider == "claude" else { return }
+        let path = statePathForSession(session.id)
+        let lockPath = path + ".lock"
+        let descriptor = Darwin.open(lockPath, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o600))
+        guard descriptor >= 0 else { return }
+        let lock = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer {
+            try? lock.close()
+            try? FileManager.default.removeItem(atPath: lockPath)
+        }
+        // 与 hook 进程共享锁；只清理读取快照对应的状态，避免覆盖新任务。
+        guard (try? lock.write(contentsOf: Data(String(ProcessInfo.processInfo.processIdentifier).utf8))) != nil,
+              let data = FileManager.default.contents(atPath: path),
+              var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              object["provider"] as? String == "claude",
+              (object["ts"] as? NSNumber)?.doubleValue == session.ts,
+              var facts = object["statusFacts"] as? [String: Any],
+              let main = facts["main"] as? [String: Any], main["turnId"] as? String == session.mainTurnId,
+              let tools = facts["runningMainTools"] as? [String: Any], !tools.isEmpty else { return }
+        facts["runningMainTools"] = [:] as [String: Any]
+        object["statusFacts"] = facts
+        guard let output = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
+              (try? output.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil else { return }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+           let mtime = attrs[.modificationDate] as? Date {
+            fileMTimes[session.id + ".json"] = mtime
+        }
+    }
+
+    func transcriptTerminalState(
+        _ path: String, after stateTimestamp: Double, provider: String = "codex", turnId: String = ""
+    ) -> TranscriptTerminalState {
         guard !path.isEmpty, let tail = transcriptTail(ofFileAt: path) else { return .none }
-        return TranscriptStateRules.terminalState(in: tail, after: stateTimestamp)
+        return TranscriptStateRules.terminalState(in: tail, after: stateTimestamp, provider: provider, turnId: turnId)
     }
 
     func transcriptTail(ofFileAt path: String) -> String? {
@@ -1763,6 +1448,10 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func presentationStartedAt(for session: Session) -> Double {
+        if session.provider == "claude" {
+            if session.taskStartedAt > 0 { return session.taskStartedAt }
+            return session.mainStartedAt > 0 ? session.mainStartedAt : session.startedAt
+        }
         if let start = taskTimingStore.startedAt(transcript: session.transcript, turnId: session.mainTurnId) {
             return start
         }
@@ -1791,7 +1480,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         let signature = "\(state.rawValue)|\(label)|\(Int(startedAt))"
         guard signature != lastLoggedSignature else { return }
         lastLoggedSignature = signature
-        let dir = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/statusbar")
+        let dir = RuntimeEnvironment.dataRoot()
         let path = (dir as NSString).appendingPathComponent("app.log")
         let line = "\(ISO8601DateFormatter().string(from: Date())) render state=\(state.rawValue) label=\(label) startedAt=\(Int(startedAt)) stateDir=\(stateDir) legacyStatePath=\(legacyStatePath)\n"
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
@@ -1837,19 +1526,26 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func applyTitle() {
         guard let button = statusItem.button else { return }
-        guard isRecordingGlobalShortcut || (activeState != .idle && activeState != .done) else {
+        if let banner = CompletionNoticeRules.visibleBanner(completionNotices,
+            visibleStates: sessions.values.filter { isDisplayableSession($0) }.map { $0.effectiveState.rawValue },
+            now: Date().timeIntervalSince1970) {
+            applyCompletionBanner(banner, to: button)
+            return
+        }
+        button.toolTip = "Agent Status Bar"
+        guard activeState != .idle && activeState != .done else {
             applyIconOnlyStatus(to: button)
             return
         }
 
-        let timer = isRecordingGlobalShortcut ? "" : currentStatusTimer()
-        if !isRecordingGlobalShortcut && !showStatusText && !showTimer {
+        let timer = currentStatusTimer()
+        if !showStatusText && !showTimer {
             applyIconOnlyStatus(to: button)
             return
         }
 
-        let label = isRecordingGlobalShortcut ? "Press shortcut..." : (showStatusText ? activeLabel : "")
-        let displayedTimer = isRecordingGlobalShortcut ? "" : (showTimer ? timer : "")
+        let label = showStatusText ? activeLabel : ""
+        let displayedTimer = showTimer ? timer : ""
         let layout = statusTitleLayout(label: label, timer: displayedTimer)
         let height = max(button.bounds.height, NSStatusItem.squareLength)
         let appearanceName = button.effectiveAppearance.name.rawValue
@@ -1875,6 +1571,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         )
         let cacheKey = [
             activeState.rawValue,
+            activeProvider,
             label,
             displayedTimer,
             String(Int(layout.itemWidth)),
@@ -1906,10 +1603,31 @@ final class StatusController: NSObject, NSMenuDelegate {
         applyAccessibility(to: button, label: "", timer: "")
     }
 
+    func applyCompletionBanner(_ banner: CompletionNoticeBanner, to button: NSStatusBarButton) {
+        let layout = statusTitleLayout(label: banner.label, timer: "")
+        let height = max(button.bounds.height, NSStatusItem.squareLength)
+        let sourceIcon = applicationIcons.image(provider: banner.provider) ??
+            NSImage(systemSymbolName: "app", accessibilityDescription: banner.provider) ?? NSImage(size: NSSize(width: 16, height: 16))
+        let content = StatusItemBitmapContent(size: NSSize(width: layout.itemWidth, height: height), icon: sourceIcon,
+            iconRect: NSRect(x: statusIconLeftInset, y: (height - statusIconWidth) / 2, width: statusIconWidth, height: statusIconWidth),
+            label: banner.label, labelRect: NSRect(x: layout.textX, y: 0, width: layout.textWidth, height: height),
+            timer: "", timerRect: .zero, font: statusTitleFont(), textColor: .labelColor)
+        statusItem.length = layout.itemWidth
+        button.title = ""
+        button.attributedTitle = NSAttributedString(string: "")
+        button.effectiveAppearance.performAsCurrentDrawingAppearance {
+            button.image = statusBitmapRenderer.image(cacheKey: "completion|\(banner.provider)|\(banner.label)|\(button.effectiveAppearance.name.rawValue)", content: content)
+        }
+        button.imagePosition = .imageOnly
+        button.imageScaling = .scaleNone
+        button.toolTip = banner.name + " — Done"
+        applyAccessibility(to: button, label: banner.label, timer: "")
+    }
+
     func applyAccessibility(to button: NSStatusBarButton, label: String, timer: String) {
         let stateLabel = label.isEmpty ? activeState.rawValue.capitalized : label
         let value = timer.isEmpty ? stateLabel : "\(stateLabel), \(timer)"
-        button.setAccessibilityLabel("Codex Status Bar")
+        button.setAccessibilityLabel("Agent Status Bar")
         button.setAccessibilityValue(value)
     }
 
@@ -1990,11 +1708,17 @@ final class StatusController: NSObject, NSMenuDelegate {
             color = codexWhite
         }
 
-        if iconStyle == .pet, let pet = effectivePet(), let petImage = petImage(for: pet) {
+        let petImage = iconStyle == .pet ? effectivePet().flatMap { self.petImage(for: $0) } : nil
+        let source = SessionMenuRules.menuBarIcon(provider: activeProvider, style: iconStyle.rawValue, hasPet: petImage != nil)
+        if source == "pet", let petImage {
             return petIcon(source: petImage, state: state, frame: frame)
         }
         let image: NSImage
-        if let templateIcon = bundledCodexTemplateIcon {
+        if source == "neutralClaude",
+           let templateIcon = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "Claude") {
+            templateIcon.isTemplate = true
+            image = tintedAppIcon(source: templateIcon, color: color, state: state, frame: frame)
+        } else if let templateIcon = bundledCodexTemplateIcon {
             image = tintedAppIcon(source: templateIcon, color: color, state: state, frame: frame)
         } else {
             image = codexIcon(color: color, state: state, frame: frame)

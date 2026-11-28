@@ -1,18 +1,21 @@
 #!/usr/bin/env node
 const fs = require("fs");
+const { statusBarValue } = require("./lib/runtime-environment");
 const os = require("os");
 const path = require("path");
 const { ensureStatusBarRunning, parseAppPathArg } = require("./lib/hook-manager");
 const { hasSessionIndexEntry, latestThreadName } = require("./lib/session-index");
 const { resolveSessionSurface } = require("./lib/session-surface");
 const { shouldSuppressSession } = require("./lib/session-visibility");
-const { readTaskRecord } = require("./lib/task-record");
+const { readTaskRecord, readClaudeInterruption } = require("./lib/task-record");
+const { adaptClaudeHook, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
 
 const event = process.argv[2] || "unknown";
+const provider = providerFromArgs();
 const appPath = parseAppPathArg();
 const home = os.homedir();
-const dir = process.env.CODEX_STATUSBAR_DIR || path.join(home, ".codex", "statusbar");
-const stateDir = path.join(dir, "state.d");
+const dir = statusBarValue("DIR") || path.join(home, ".agent-status-bar");
+const stateDir = statusBarValue("STATE_DIR") || path.join(dir, "state.d");
 
 let raw = "";
 process.stdin.on("data", (chunk) => {
@@ -45,7 +48,7 @@ function sessionIdFor(payload) {
 }
 
 function statePathFor(sessionId) {
-  return path.join(stateDir, `${safeId(sessionId)}.json`);
+  return path.join(stateDir, `${provider === "claude" ? "claude-" : ""}${safeId(sessionId)}.json`);
 }
 
 function readPrevious(sessionId) {
@@ -70,11 +73,22 @@ function run() {
   const sessionId = sessionIdFor(payload);
   const statePath = statePathFor(sessionId);
   const prev = readPrevious(sessionId);
+  if (!["codex", "claude"].includes(provider)) process.exit(0);
+  if (provider === "claude") {
+    const adapted = adaptClaudeHook(event, payload, process.env, prev);
+    if (!adapted) process.exit(0);
+    if (adapted.event === "PostCompact") {
+      const { writeStateForEvent } = require("./agent-status-writer");
+      if (writeStateForEvent(payload, { event })) ensureStatusBarRunning({ scriptDir: __dirname, appPath });
+      process.exit(0);
+    }
+    payload = adapted.payload;
+  }
   const transcriptPath = typeof payload.transcript_path === "string"
     ? payload.transcript_path
     : prev.transcript || "";
 
-  if (shouldSuppressSession({
+  if (provider !== "claude" && shouldSuppressSession({
     transcriptPath,
     isInSessionIndex: hasSessionIndexEntry(sessionId),
   })) {
@@ -87,7 +101,7 @@ function run() {
     const pid = Number(process.ppid || 0);
     const surface = resolveSessionSurface(payload, {}, process.env, { pid, sessionId });
     const afterCompaction = payload.source === "compact" || prev.state === "compacting";
-    const taskRecord = readTaskRecord(transcriptPath, "", null, true) ||
+    const taskRecord = (provider === "claude" ? null : readTaskRecord(transcriptPath, "", null, true)) ||
       (afterCompaction ? prev.taskRecord : null);
     const previousMain = prev.statusFacts?.main;
     const fallbackMain = afterCompaction && !taskRecord && previousMain?.startedAt > 0
@@ -133,6 +147,7 @@ function run() {
           pendingUserInputs,
         },
       } : {}),
+      ...(provider === "claude" ? claudeSessionFields(payload, prev, process.env) : {}),
     });
     ensureStatusBarRunning({ scriptDir: __dirname, appPath });
   } else if (event === "SessionEnd") {
@@ -140,9 +155,12 @@ function run() {
       const now = Date.now() / 1000;
       const pid = Number(prev.pid || process.ppid || 0);
       const surface = resolveSessionSurface(payload, prev, process.env, { pid, sessionId });
-      const taskRecord = readTaskRecord(
+      let taskRecord = provider === "claude" ? prev.taskRecord || null : readTaskRecord(
         transcriptPath, prev.statusFacts?.main?.turnId || prev.turnId || "", prev.taskRecord, true
       );
+      if (provider === "claude" && readClaudeInterruption(transcriptPath, taskRecord?.turnId, taskRecord?.startedAt)) {
+        taskRecord = { ...taskRecord, state: "interrupted", completedAt: 0 };
+      }
       const state = taskRecord?.state === "interrupted" ? "idle" : "done";
       writeJsonAtomic(statePath, {
         ...prev,
@@ -173,7 +191,9 @@ function run() {
           },
           subagents: {},
           pendingUserInputs: {},
+          ...(provider === "claude" ? { runningMainTools: {} } : {}),
         },
+        ...(provider === "claude" ? claudeSessionFields(payload, prev, process.env) : {}),
       });
     }
   }

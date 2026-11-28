@@ -1,0 +1,116 @@
+{
+  "name": "claude-ignored-entrypoints",
+  "provider": "claude",
+  "steps": [
+    {
+      "event": "SessionStart",
+      "payload": {
+        "session_id": "desktop-test",
+        "source": "startup"
+      },
+      "expect": {
+        "absent": [
+          "claude-desktop-test"
+        ],
+        "unchanged": true
+      },
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": "cli"
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "cli"
+      },
+      "expect": {
+        "absent": [
+          "claude-desktop-test"
+        ],
+        "unchanged": true
+      },
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": "sdk"
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "missing-host"
+      },
+      "expect": {
+        "absent": [
+          "claude-desktop-test"
+        ],
+        "unchanged": true
+      },
+      "env": {
+        "CLAUDE_CODE_HOST_SESSION_ID": null
+      }
+    },
+    {
+      "event": "SessionEnd",
+      "payload": {
+        "session_id": "desktop-test"
+      },
+      "expect": {
+        "absent": [
+          "claude-desktop-test"
+        ],
+        "unchanged": true
+      },
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": null
+      }
+    },
+    {
+      "event": "SessionStart",
+      "payload": {
+        "session_id": "desktop-test",
+        "source": "startup",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "idle"
+          }
+        }
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "prompt-a",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "Stop",
+      "payload": {
+        "session_id": "desktop-test"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        },
+        "unchanged": true
+      },
+      "env": {
+        "CLAUDE_CODE_ENTRYPOINT": "cli"
+      }
+    }
+  ]
+}

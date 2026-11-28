@@ -43,6 +43,32 @@ final class ThreadMetadataStore {
         return sqlite3_step(statement) == SQLITE_ROW
     }
 
+    // 回执单独只读查询，避免缓存遗漏 WAL 内的焦点变化；无行和 NULL 必须区分。
+    func readThreadIds(for ids: [String]) -> Set<String> {
+        let cleanIds = Array(Set(ids.filter { !$0.isEmpty })).sorted()
+        guard !cleanIds.isEmpty else { return [] }
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(sqlitePath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let db else {
+            if db != nil { sqlite3_close(db) }
+            return []
+        }
+        defer { sqlite3_close(db) }
+        let placeholders = Array(repeating: "?", count: cleanIds.count).joined(separator: ",")
+        let sql = "select thread_id, first_unread_turn, revision, last_published_turn from thread_read_receipts where thread_id in (\(placeholders))"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
+        defer { sqlite3_finalize(statement) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (index, id) in cleanIds.enumerated() { sqlite3_bind_text(statement, Int32(index + 1), id, -1, transient) }
+        var result: Set<String> = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if sqlite3_column_type(statement, 1) == SQLITE_NULL, let id = sqlite3_column_text(statement, 0) {
+                result.insert(String(cString: id))
+            }
+        }
+        return result
+    }
+
     func metadata(for ids: [String]) -> [String: ThreadMetadata] {
         let cleanIds = Array(Set(ids.filter { !$0.isEmpty })).sorted()
         let idsKey = cleanIds.joined(separator: "\u{1f}")

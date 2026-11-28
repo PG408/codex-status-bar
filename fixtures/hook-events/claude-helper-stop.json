@@ -1,0 +1,95 @@
+{
+  "name": "claude-helper-stop",
+  "provider": "claude",
+  "steps": [
+    {
+      "event": "SubagentStop",
+      "payload": {
+        "session_id": "desktop-test",
+        "agent_id": "orphan",
+        "agent_type": ""
+      },
+      "expect": {
+        "absent": [
+          "claude-desktop-test"
+        ],
+        "unchanged": true
+      }
+    },
+    {
+      "event": "SessionStart",
+      "payload": {
+        "session_id": "desktop-test",
+        "source": "startup",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "idle"
+          }
+        }
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "prompt-a",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "SubagentStop",
+      "payload": {
+        "session_id": "desktop-test",
+        "agent_id": "orphan",
+        "agent_type": ""
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        },
+        "unchanged": true
+      }
+    },
+    {
+      "event": "Stop",
+      "payload": {
+        "session_id": "desktop-test"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        }
+      }
+    },
+    {
+      "event": "SubagentStop",
+      "payload": {
+        "session_id": "desktop-test",
+        "agent_id": "orphan",
+        "agent_type": ""
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        },
+        "unchanged": true
+      }
+    }
+  ]
+}

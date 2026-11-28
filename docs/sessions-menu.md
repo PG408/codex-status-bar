@@ -1,6 +1,6 @@
 # Sessions Menu
 
-The Sessions menu lists current Codex sessions from the `state.d` model. The
+The Sessions menu lists Codex and Claude desktop Code sessions from `state.d`. The
 status bar still renders one lead session, selected by the same priority rule:
 
 1. `permission`
@@ -11,20 +11,20 @@ status bar still renders one lead session, selected by the same priority rule:
 The menu lists sessions from:
 
 ```text
-~/.codex/statusbar/state.d/<session_id>.json
+~/.agent-status-bar/state.d/<session_id>.json
 ```
 
 ## Menu Sections
 
 The menu keeps the session list prominent and groups secondary choices into native submenus:
 
-- `Sessions`: active Codex sessions from `state.d`.
-- `Show / Hide Codex`: toggles the Codex Desktop app from the menu or the recorded global shortcut.
-- `Set Shortcut...` / `Change Shortcut...`: closes the menu and records a shortcut from the menu bar prompt without opening a settings window.
+- `Sessions`: Codex and Claude desktop Code sessions from `state.d`.
+- Top summary: visible running, attention and unread completion counts, for example `1 running · 2 done`; otherwise `All idle`.
+- `Needs You`: visible permission and input requests, excluded from the project groups below.
 - Direct options: timer, status text, notification sounds, and `Hide Idle Sessions`.
-- `Appearance`: chooses the Codex icon or an installed Codex Pet.
+- `Appearance`: Default follows the lead provider; installed Codex Pets remain available.
 - `Diagnostics`: reveals the state directory or resets status.
-- `About Codex Status Bar...`: opens the standard macOS About panel with version information.
+- `About Agent Status Bar...`: opens the standard macOS About panel with version information.
 
 ## Session Rows
 
@@ -36,7 +36,49 @@ Each session row is a custom AppKit view with:
 - permanently deleted ChatGPT threads are removed when their deletion marker appears in `~/.codex/.codex-global-state.json`
 - `Side Chat` when the session is a Codex Side Chat detected from local Codex Global State prompt history
 - elapsed timer for `thinking`, `tool`, and `compacting`; `needs_input` has no timer
-- `CLI` or `APP` badge when the surface is known; the badge uses the active color for running sessions and a muted color for resting sessions
+- a cached 16pt source application icon read at runtime from the installed app, falling back to `Cx` / `Cl`
+- a small status dot over the source icon's bottom-right corner: permission red, input orange, running work blue, completed and unread green; read completions and idle have no dot
+- bold titles for unread completions
+- a small `CLI` label only for terminal Codex sessions; desktop rows have no surface badge
+
+Rows are 24pt high and use one line: source icon, title, optional CLI label,
+then a right-aligned timer. Long titles truncate before the label or timer.
+Running dots become solid white during hover so blue selection cannot conceal
+them. Other dots retain their red/orange/green color; their 1.5pt background ring uses
+the system background color for the menu appearance, including on selected rows. Running
+work includes thinking, tools, compaction and subagents. Waiting and idle have
+no dot. The row tooltip exposes the full status, such as `Running cmd` or
+`Awaiting permission`; accessibility also includes the status and timer.
+Source images are not bundled as new assets. Hover uses selected menu text
+color in light and dark appearances. Open menus
+refresh summary counts and rebuild sections when attention states change.
+
+Claude titles and archive status use desktop metadata matched first by the
+state record's `hostSessionId` (`local_<uuid>`); `cliSessionId` is a fallback.
+This keeps forked sessions addressable when their CLI identity differs from the
+desktop metadata. The hook's `session_title` remains the title fallback.
+Archived Claude sessions are hidden and settled using the shared archive handling.
+
+Claude deletion renames `local_<uuid>.json` to `deleted_<uuid>` in the same
+account/org directory. The UUID filename is authoritative even when the file's
+CLI identity differs. A matching deleted marker removes the session from the
+menu, lead selection and its state file, clears its unread/banner record, and
+cannot produce a completion sound or new unread record. A stale menu click
+rechecks metadata and does not open a deleted host.
+
+Missing metadata alone is not deletion. With readable metadata directories,
+absence of both names starts a continuous ten-minute observation. Only after
+more than ten minutes may an `idle` or `done` session be hidden; active and
+attention states stay visible. The state file is retained. Reappearance restores
+the row and clears the observation. An unreadable directory preserves known
+metadata and produces no deletion/hiding; it resets the missing observation,
+which also restarts after the status bar app restarts. An existing but partial
+or malformed local JSON is not evidence of absence and uses the title fallback.
+
+Codex deletion and Side Chat rules do not apply to Claude sessions. Both
+providers participate in the same lead priority and project grouping. These
+cases are replayed in `node scripts/verify-claude-support-e2e.js` using temporary
+account/org directories and production metadata/deletion methods.
 
 If the thread name cannot be read and the session is not recognized as a Side
 Chat, the row shows `Unknown`.
@@ -45,11 +87,14 @@ Timers use the main turn's `task_started.started_at` from the task transcript.
 Compaction, repeated hooks, and child-agent activity keep that same origin.
 The App also reads the matching task record directly, so an already-running
 session with stale hook state is corrected without waiting for another hook.
-Writers cache the matched record in `taskRecord`; a transcript-path change
+Codex writers cache the matched record in `taskRecord`; a transcript-path change
 triggers a new lookup, retaining the same turn's recorded origin if the new
 file contains only continuation events. Completed records retain Codex's
 `duration_ms`; idle and done rows still do not display a timer. When task
 records are unavailable, legacy hook timing remains the fallback.
+
+Claude timing uses the main `UserPromptSubmit` hook timestamp. Tool, permission,
+pending-input, subagent and compaction transitions preserve that origin.
 
 Run `node scripts/verify-task-timing-e2e.js [state-file]` to replay task timing
 and compaction recovery in isolated state directories. The optional state
@@ -61,7 +106,7 @@ Hover uses the system selection material so text, icons, and badges stay readabl
 
 ## Notification Sounds
 
-Completion sounds require a matching main-turn `task_complete` record written
+Codex completion sounds require a matching main-turn `task_complete` record written
 after the App started observing. `Stop`, `SessionEnd`, interruption, prompt
 rewrite, and a `done` state alone cannot authorize playback. The App checks
 again on subsequent polls when the completion record arrives after the hook.
@@ -69,10 +114,55 @@ Each session/turn completion is consumed once, including while sounds are
 muted, so cleanup and history replay do not repeat it. Permission prompts keep
 their existing sound.
 
+For Claude, a normal main `Stop` supplies the completion evidence for the
+current prompt. `StopFailure`, user interruption and cleanup stay silent.
+Completion consumption and the sound preference are shared across providers.
+
 Run `node scripts/verify-completion-sound-e2e.js [transcript]` for isolated
 writer-to-native notification replay. The optional transcript supplies a real
 interrupted turn. The test records playback decisions without playing audio;
 reports are saved under `.tmp/completion-sound-e2e/`.
+
+## Completion Notices and Unread Sessions
+
+The same one-shot normal-completion decision drives sound and visual notices.
+Muted sound does not suppress the visual notice. Interrupted turns, StopFailure,
+cleanup without normal completion, startup history and repeated observations
+do not create notices or unread records.
+
+For about eight seconds the menu bar shows the completed session's application
+icon and `✓ <session name>`. Names truncate at about 20 Unicode characters.
+Successive completions replace the notice with the latest one and add `+1`,
+`+2`, etc. Permission and input requests always take precedence. The normal
+lead-session display resumes when the notice expires, even if timers and
+status text are disabled. A click on the noticed row also dismisses its notice.
+
+Normal completion marks a row unread: a green dot and bold title. A read done
+row has no dot, with `Done` still available in its tooltip. Summary `done`
+counts only visible unread rows, not every resting/done session. Unread records
+are stored in `~/.agent-status-bar/unread-completions.json`, outside `state.d/`,
+and survive restart; temporary notices are not replayed after restart.
+
+An unread record clears when any of these occurs:
+
+- The user clicks that session in the menu.
+- One hour has passed since normal completion.
+- The session starts a new turn or resumes running.
+- For Claude, desktop metadata `lastFocusedAt` (milliseconds) is later than the
+  completion timestamp. At completion, the record is already read if Claude is
+  frontmost and this session has the most recent valid `lastFocusedAt` among
+  all desktop metadata, including untracked sessions. Ties are treated as
+  unknown. Missing/malformed metadata retains the timeout fallback.
+- For Codex desktop sessions, a row in `~/.codex/state_5.sqlite` table
+  `thread_read_receipts` has `first_unread_turn IS NULL`. Reads also require
+  the expected `thread_id`, `revision`, and `last_published_turn` fields.
+  Missing rows, tables, fields or query failures are unknown, not read. This
+  read-only query follows the existing SQLite access method and observes WAL
+  updates. CLI sessions do not use desktop receipts.
+
+Run `node scripts/verify-completion-notices-e2e.js` for isolated writer-to-native
+completion, read-receipt, persistence and menu rendering replay. Reports and
+light/dark selected-row screenshots are saved under `.tmp/completion-notices-e2e/`.
 
 ## Hide Idle Sessions
 
@@ -94,7 +184,7 @@ file. A later hook event updates the retained session and makes it visible again
 
 ## Click Focus
 
-Clicking any session row looks up its session ID in the local Codex thread
+Clicking a Codex session row looks up its session ID in the local Codex thread
 database, regardless of its CLI or APP source. A matching thread opens through
 `codex://threads/<sessionId>` in the App. Legacy state files can use their
 filename ID when `sessionId` is empty.
@@ -107,6 +197,12 @@ the App controls how archived threads are presented.
 
 Source badges continue to use the hook surface metadata documented in
 `docs/hook-events.md`. The stored `focusTarget` does not control row clicks.
+
+Clicking a Claude row opens `claude://claude.ai/epitaxy/<hostSessionId>`, using
+the desktop `local_<uuid>` identity rather than the hook's CLI session ID.
+The menu bar Default icon follows the lead provider. Codex uses its existing
+template; Claude uses a neutral monochrome star. State tint and timer behavior
+are unchanged. A selected Codex Pet overrides the default source icon.
 
 Run `node scripts/verify-session-opening-e2e.js` to replay actual hook-written
 states through the production click handler and SQLite lookup. The test records

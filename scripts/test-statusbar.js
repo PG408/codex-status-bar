@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 const fs = require("fs");
+const { statusBarValue } = require("./lib/runtime-environment");
 const os = require("os");
 const path = require("path");
 const readline = require("readline");
 
-const dir = process.env.CODEX_STATUSBAR_DIR || path.join(os.homedir(), ".codex", "statusbar");
-const sessionId = process.env.CODEX_STATUSBAR_TEST_SESSION_ID || "manual-test";
-const stateDir = process.env.CODEX_STATUSBAR_STATE_DIR || path.join(dir, "state.d");
+const dir = statusBarValue("DIR") || path.join(os.homedir(), ".agent-status-bar");
+const sessionId = statusBarValue("TEST_SESSION_ID") || "manual-test";
+const stateDir = statusBarValue("STATE_DIR") || path.join(dir, "state.d");
 const statePath = path.join(stateDir, `${sessionId}.json`);
-const stepDelayMs = Number(process.env.CODEX_STATUSBAR_TEST_DELAY_MS || 1200);
+const stepDelayMs = Number(statusBarValue("TEST_DELAY_MS") || 1200);
 
 const pipedAnswers = process.stdin.isTTY ? [] : fs.readFileSync(0, "utf8").split(/\r?\n/);
 const rl = process.stdin.isTTY
@@ -140,7 +141,7 @@ async function main() {
     },
   ];
 
-  console.log("Codex Status Bar manual test");
+  console.log("Agent Status Bar manual test");
   console.log(`State file: ${statePath}`);
   console.log(`Delay before each prompt: ${stepDelayMs}ms`);
   console.log("Answer based on what you see in the macOS menu bar.");

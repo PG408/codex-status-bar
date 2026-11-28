@@ -1,0 +1,178 @@
+{
+  "name": "claude-subagent",
+  "provider": "claude",
+  "steps": [
+    {
+      "event": "SessionStart",
+      "payload": {
+        "session_id": "desktop-test",
+        "source": "startup",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "idle"
+          }
+        }
+      }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": {
+        "session_id": "desktop-test",
+        "prompt_id": "prompt-a",
+        "session_title": "Desktop title"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Agent",
+        "tool_use_id": "a"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool"
+          }
+        }
+      }
+    },
+    {
+      "event": "SubagentStart",
+      "payload": {
+        "session_id": "desktop-test",
+        "agent_id": "child",
+        "agent_type": "Explore"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "tool"
+          }
+        }
+      }
+    },
+    {
+      "event": "PostToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Agent",
+        "tool_use_id": "a"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "PreToolUse",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Read",
+        "agent_id": "child",
+        "agent_type": "Explore"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "PermissionRequest",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "agent_id": "child",
+        "agent_type": "Explore"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "permission"
+          }
+        }
+      }
+    },
+    {
+      "event": "PostToolUseFailure",
+      "payload": {
+        "session_id": "desktop-test",
+        "tool_name": "Bash",
+        "agent_id": "child",
+        "agent_type": "Explore"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "Stop",
+      "payload": {
+        "session_id": "desktop-test",
+        "background_tasks": [
+          {
+            "agent_id": "child"
+          }
+        ]
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "thinking"
+          }
+        }
+      }
+    },
+    {
+      "event": "SubagentStop",
+      "payload": {
+        "session_id": "desktop-test",
+        "agent_id": "child",
+        "agent_type": "Explore"
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        }
+      }
+    },
+    {
+      "event": "SubagentStop",
+      "payload": {
+        "session_id": "desktop-test",
+        "agent_id": "internal",
+        "agent_type": ""
+      },
+      "expect": {
+        "sessions": {
+          "claude-desktop-test": {
+            "state": "done"
+          }
+        },
+        "unchanged": true
+      }
+    }
+  ]
+}

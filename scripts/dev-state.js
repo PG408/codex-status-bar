@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 const fs = require("fs");
+const { statusBarValue } = require("./lib/runtime-environment");
 const os = require("os");
 const path = require("path");
 
 const stateArg = process.argv[2] || "thinking";
 const labelArg = process.argv.slice(3).join(" ");
-const dir = process.env.CODEX_STATUSBAR_DIR || path.join(os.homedir(), ".codex", "statusbar");
-const sessionId = process.env.CODEX_STATUSBAR_DEV_SESSION_ID || "dev";
-const stateDir = process.env.CODEX_STATUSBAR_STATE_DIR || path.join(dir, "state.d");
+const dir = statusBarValue("DIR") || path.join(os.homedir(), ".agent-status-bar");
+const sessionId = statusBarValue("DEV_SESSION_ID") || "dev";
+const stateDir = statusBarValue("STATE_DIR") || path.join(dir, "state.d");
 const statePath = path.join(stateDir, `${sessionId}.json`);
 
 const labels = {
@@ -86,7 +87,7 @@ function writeState(state, label, options = {}) {
 }
 
 async function demo() {
-  const delayMs = Number(process.env.CODEX_STATUSBAR_DEMO_DELAY_MS || 1600);
+  const delayMs = Number(statusBarValue("DEMO_DELAY_MS") || 1600);
   const sequence = [
     ["thinking", "Thinking", {}],
     ["tool", "Running cmd", {}],

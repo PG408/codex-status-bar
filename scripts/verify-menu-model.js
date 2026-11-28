@@ -11,8 +11,8 @@ const readme = fs.readFileSync("README.md", "utf8");
 const docs = fs.existsSync("docs/sessions-menu.md")
   ? fs.readFileSync("docs/sessions-menu.md", "utf8")
   : "";
-const writer = fs.readFileSync("scripts/codex-status-writer.js", "utf8");
-const lifecycleWriter = fs.readFileSync("scripts/codex-lifecycle-writer.js", "utf8");
+const writer = fs.readFileSync("scripts/agent-status-writer.js", "utf8");
+const lifecycleWriter = fs.readFileSync("scripts/agent-lifecycle-writer.js", "utf8");
 const visibilityRules = fs.readFileSync("scripts/lib/session-visibility.js", "utf8");
 const buildScript = fs.readFileSync("build.sh", "utf8");
 const runScript = fs.readFileSync("script/build_and_run.sh", "utf8");
@@ -22,33 +22,33 @@ const buildBundleIdentifier = buildScript.match(
 )?.[1] ?? "";
 const sessionClick = swift.slice(
   swift.indexOf("    func openSession(_ session: Session)"),
-  swift.indexOf("    func focusTarget(for session:", swift.indexOf("    func openSession(_ session: Session)")),
+  swift.indexOf("    func isDesktopSession(", swift.indexOf("    func openSession(_ session: Session)")),
 );
 
 const checks = [
+  ["Removed global shortcuts and visibility actions", !swift.includes("GlobalShortcut") && !swift.includes("globalShortcut") && !swift.includes("performGlobalCodexToggle")],
+  ["Runtime application icons are cached with neutral fallbacks", swift.includes("urlForApplication(withBundleIdentifier: bundleId)") && swift.includes("icon(forFile:") && swift.includes("ApplicationIconStore") && swift.includes("sourceAbbreviation")],
+  ["Menu summary counts only visible sessions", swift.includes("menuSnapshots(visibleMenuSessions())") && swift.includes("SessionMenuRules.summary(snapshots)")],
+  ["Main provider participates in icon cache key", swift.includes("activeProvider = lead.provider") && swift.includes("activeProvider,") && swift.includes("menuBarIcon(provider: activeProvider")],
   ["Swift defines SessionRowView", swift.includes("final class SessionRowView")],
-  ["Swift vertically centers session row text", swift.includes("private var textY: CGFloat { (rowH - textH) / 2 }") && swift.includes("height: textH")],
+  ["Swift uses compact single-line rows with tooltip status", swift.includes("private let rowH: CGFloat = 24") && !swift.includes("private let statusField") && swift.includes("toolTip = status.text")],
+  ["Swift overlays colored status dots with a background ring", swift.includes("final class SessionStatusDotView: NSView") && swift.includes("statusDot.frame = NSRect(x: 32, y: 2") && swift.includes("NSColor.windowBackgroundColor.setFill()") && swift.includes("bounds.insetBy(dx: 1.5, dy: 1.5)")],
   ["Swift has Sessions menu section", swift.includes('header("Sessions")')],
   ["Swift uses native menu groups below Sessions", !swift.includes('header("Options")') && !swift.includes('header("Icon")') && !swift.includes('header("Diagnostics")')],
   ["Swift groups appearance choices in one submenu", swift.includes('title: "Appearance"') && swift.includes("appearanceItem.submenu = appearanceMenu")],
   ["Swift groups diagnostics in one submenu", swift.includes('title: "Diagnostics"') && swift.includes("diagnosticsItem.submenu = diagnosticsMenu")],
-  ["Swift exposes inline global shortcut controls", swift.includes('"Set Shortcut..." : "Change Shortcut..."') && swift.includes("GlobalShortcutMenuRowView") && swift.includes("addGlobalShortcutSection")],
-  ["Swift does not repeat the shortcut on the recorder row", swift.includes('case .recorder:\n            valueField.stringValue = ""')],
-  ["Swift makes custom session rows keyboard accessible", swift.includes("override func accessibilityPerformPress() -> Bool") && swift.includes("override func keyDown(with event: NSEvent)") && swift.includes("badgeLabel: String")],
-  ["Swift toggles Codex visibility from one global action", swift.includes("performGlobalCodexToggle") && swift.includes("CodexVisibilityAction") && swift.includes("application?.hide()") && swift.includes("application?.activate(options:")],
-  ["Swift records shortcuts without a settings panel", swift.includes('menu?.cancelTrackingWithoutAnimation()') && swift.includes('let label = isRecordingGlobalShortcut ? "Press shortcut..."') && swift.includes("ShortcutRecordingHotKeyRegistrar") && swift.includes("recordingCandidates") && !swift.includes("NSPanel")],
-  ["Swift keeps the launcher resident while its shortcut is enabled", swift.includes("guard globalShortcut == nil else") && swift.includes("notNeededSince = nil")],
-  ["Swift uses the standard About panel for version information", swift.includes('title: "About Codex Status Bar..."') && swift.includes("orderFrontStandardAboutPanel")],
+  ["Swift makes custom session rows keyboard accessible", swift.includes("override func accessibilityPerformPress() -> Bool") && swift.includes("override func keyDown(with event: NSEvent)") && swift.includes("setAccessibilityValue")],
+  ["Swift uses the standard About panel for version information", swift.includes('title: "About Agent Status Bar..."') && swift.includes("orderFrontStandardAboutPanel")],
   ["Swift stores open menu session rows", swift.includes("sessionMenuItems")],
   ["Swift refreshes open menu rows", swift.includes("refreshOpenMenuRows")],
-  ["Swift groups session menu rows by project", swift.includes("SessionGroupHeaderView") && swift.includes("groupedMenuSessions") && swift.includes("sessionGroupName")],
+  ["Swift groups sessions using pure sections and Needs You", swift.includes("SessionMenuRules.sections(snapshots)") && swift.includes("SessionGroupHeaderView") && swift.includes('header("Needs You")')],
   ["Swift displays thread names in session rows", swift.includes("threadName") && swift.includes("defaultThreadName") && swift.includes("session.threadName")],
-  ["Swift lets session row width drive thread name truncation", swift.includes("lineBreakMode = .byTruncatingTail") && swift.includes("row.configure(name: sessionName(for: session)") && swift.includes("maxNameW") && !swift.includes("truncated(sessionName(for: session)")],
+  ["Swift lets session row width drive thread name truncation", swift.includes("lineBreakMode = .byTruncatingTail") && swift.includes("row.configure(name: sessionName(for: session)") && swift.includes("titleRight - 46")],
   ["Swift reads Codex thread metadata overlay", swift.includes("ThreadMetadataStore") && swift.includes("refreshThreadMetadata")],
   ["Swift derives persistent V2 subagent state from SQLite and transcript", swift.includes("subagentThreads(for:") && swift.includes("TranscriptTurnStore") && swift.includes("refreshV2SubagentStates") && swift.includes('normalizedStatusLabel("Subagent running")')],
   ["Swift hides archived threads from lead and menu", swift.includes("func isDisplayableSession") && swift.includes("!isArchivedThread(session)")],
   ["Swift removes permanently deleted threads from state, lead, menu, and sounds", swift.includes("DeletedThreadStore") && swift.includes("removeDeletedSessions") && swift.includes("!isDeletedThread(session)") && swift.includes("!isDeletedThread($0.value)")],
-  ["Swift hides commit-message sessions from lead and menu", swift.includes("func isDisplayableSession") && swift.includes('session.sessionKind != "commit-message"') && swift.split("filter { isDisplayableSession($0) }").length === 3],
+  ["Swift hides commit-message sessions from lead menu and attention preemption", swift.includes("func isDisplayableSession") && swift.includes('session.sessionKind != "commit-message"') && swift.split("filter { isDisplayableSession($0) }").length === 4],
   ["Swift hides unpersisted sessions from lead and menu", swift.includes("func isSuppressedSession") && swift.includes("!isSuppressedSession(session)")],
   ["Swift excludes unpersisted sessions from completion sounds", swift.includes("func notificationSnapshots") && swift.includes("!isSuppressedSession($0.value)")],
   ["Swift reads session index independently from SQLite metadata", swift.includes("SessionIndexStore(path: sessionIndexPath)") && swift.includes("indexedSessionIds")],
@@ -59,20 +59,17 @@ const checks = [
   ["Swift does not force an expired session into an empty menu", !swift.includes("if filtered.isEmpty") && !swift.includes("return [fallback]")],
   ["Swift does not treat transient ChatGPT view activity as Side Chat closure", !swift.includes("ChatGPTActivityLogMonitor") && !swift.includes("isClosedSideChatSession") && !swift.includes("thread_stream_view_activity_changed")],
   ["Swift hides resting Side Chat rows after five minutes without deleting state", swift.includes("sideChatRestingMenuHideAfter") && swift.includes("5 * 60") && swift.includes("isHiddenSideChatMenuSession") && swift.includes('== "Side Chat"')],
-  ["Swift supports session click focus", swift.includes("openSession(") && swift.includes("openCodex")],
   ["Session clicks open indexed IDs in the App regardless of source", sessionClick.includes("threadMetadataStore.containsThread(threadId)") && sessionClick.includes("codex://threads/") && sessionClick.includes("NSWorkspace.shared.open(url)")],
   ["Session clicks do not use terminal or stored target fallbacks", !/focusTarget\(|openFallbackTarget\(|openApplication\(/.test(sessionClick) && sessionClick.includes("isDeletedThread(session)") && sessionClick.includes("else { return }")],
-  ["Swift derives Codex thread deeplink target", swift.includes("codex://threads/") && swift.includes("desktopThreadTarget")],
   ["Swift parses focus target", swift.includes("struct FocusTarget") && swift.includes("focusTarget")],
   ["Swift supports process fallback focus", swift.includes("isCodexDesktopProcess")],
-  ["Swift supports terminal program mapping", swift.includes("termProgram") && swift.includes("Apple_Terminal")],
-  ["Swift supports CLI/APP badges", swift.includes("surfaceTag(") && swift.includes('return "APP"') && swift.includes('return "CLI"')],
+  ["Swift shows only CLI surface labels", swift.includes("SessionMenuRules.surfaceTag(provider:") && swift.includes('isCLI: surfaceTag(for: session) == "CLI"') && !swift.includes('return "APP"')],
   ["Swift supports compacting state", swift.includes("case compacting") && swift.includes('"Compacting"')],
   ["Swift supports user-input requests", swift.includes('case needsInput = "needs_input"') && swift.includes('render(state: .needsInput') && swift.includes('"Needs input"')],
   ["Swift renders user-input requests without a timer", swift.includes('render(state: .needsInput, label: label.isEmpty ? "Needs input" : label, startedAt: 0)')],
   ["Swift marks user-input requests with a yellow status dot", swift.includes('case .needsInput:') && swift.includes('iconWithStatusDot(image, color: yellow)')],
   ["Swift performs background startup hook repair", swift.includes("scheduleStartupHookRepair") && swift.includes("DispatchQueue.global")],
-  ["Swift can reinstall hooks from app bundle", swift.includes("install-codex-statusbar.js") && swift.includes("runHookInstaller")],
+  ["Swift can reinstall hooks from app bundle", swift.includes("install-agent-statusbar.js") && swift.includes("runHookInstaller")],
   ["Swift startup hook repair does not persist success signatures", !swift.includes("writeInstallSignature") && !swift.includes("appInstallRecordPath")],
   ["Swift cleans corrupt session files", swift.includes("removeCorruptSessionFile")],
   ["Swift uses pid liveness for effective state without immediate cleanup", swift.includes("pidAlive") && swift.includes("effectiveState(for session") && !swift.includes("pidAlive: livePid")],
@@ -121,12 +118,11 @@ const checks = [
   ["Swift exposes active status through accessibility", swift.includes("setAccessibilityLabel") && swift.includes("setAccessibilityValue")],
   ["Swift rasterizes status text in the menu bar appearance", swift.includes("button.effectiveAppearance.performAsCurrentDrawingAppearance")],
   ["Swift refreshes the initial bitmap after status item registration", swift.includes("scheduleInitialStatusAppearanceRefresh") && swift.includes("DispatchQueue.main.async")],
-  ["Swift collapses inactive status item to icon only", swift.includes("guard isRecordingGlobalShortcut || (activeState != .idle && activeState != .done) else") && swift.includes("button.imagePosition = .imageOnly")],
-  ["Swift does not collapse active timer layout just because timer text is empty", swift.includes("if !isRecordingGlobalShortcut && !showStatusText && !showTimer") && !swift.includes("!showStatusText && (!showTimer || timer.isEmpty)")],
+  ["Swift collapses inactive status item to icon only", swift.includes("guard activeState != .idle && activeState != .done else") && swift.includes("button.imagePosition = .imageOnly")],
+  ["Swift does not collapse active timer layout just because timer text is empty", swift.includes("if !showStatusText && !showTimer") && !swift.includes("!showStatusText && (!showTimer || timer.isEmpty)")],
   ["Swift configures status button image scaling", swift.includes("button.imageScaling = .scaleProportionallyDown")],
   ["Codex template source assets are present", fs.existsSync("assets/status-icons/codexTemplate.png") && fs.existsSync("assets/status-icons/codexTemplate@2x.png")],
   ["Build copies bundled Codex template assets", buildScript.includes('cp assets/status-icons/codexTemplate.png "$APP/Contents/Resources/codexTemplate.png"') && buildScript.includes('cp assets/status-icons/codexTemplate@2x.png "$APP/Contents/Resources/codexTemplate@2x.png"')],
-  ["Build links the native Carbon hotkey API", buildScript.includes("-framework Carbon")],
   ["Swift loads the bundled Codex template before its drawing fallback", swift.includes("bundledCodexTemplateIcon") && swift.includes("loadBundledCodexTemplateIcon") && swift.includes('codexTemplate@2x.png') && swift.includes("tintedAppIcon(source: templateIcon, color: color") && !swift.includes("loadInstalledCodexIcon") && !swift.includes("loadInstalledCodexTemplateIcon")],
   ["System icon color option is fully removed", !swift.includes("iconSystem") && !swift.includes("Use system icon color") && !swift.includes("toggleIconColor") && !readme.includes("Use system icon color") && !visualStatusDocs.includes("Use system icon color")],
   ["Swift does not kill duplicate instances on app entry", !swift.includes("terminateDuplicateInstances")],
@@ -134,7 +130,7 @@ const checks = [
   ["Swift auto exit avoids full process-table scans", swift.includes("NSWorkspace.shared.runningApplications") && !swift.includes('process.arguments = ["-axo", "command="]')],
   ["Swift avoids wait-before-read pipe deadlocks", !swift.includes("process.waitUntilExit()\n            let data = pipe.fileHandleForReading.readDataToEndOfFile()")],
   ["Run script avoids forced duplicate open", !fs.readFileSync("script/build_and_run.sh", "utf8").includes("open -g -n")],
-  ["Build script owns the stable bundle identifier", buildBundleIdentifier === ["gaobo", "gl", "codex-status-bar"].join(".") && buildScript.split(buildBundleIdentifier).length === 2 && !runScript.includes(buildBundleIdentifier)],
+  ["Build script owns the stable bundle identifier", buildBundleIdentifier === ["gaobo", "gl", "agent-status-bar"].join(".") && buildScript.split(buildBundleIdentifier).length === 2 && !runScript.includes(buildBundleIdentifier)],
   ["Run script reads the built bundle identifier after building", runScript.includes('BUNDLE_ID="$(/usr/libexec/PlistBuddy -c \'Print :CFBundleIdentifier\' "$APP_BUNDLE/Contents/Info.plist")"') && runScript.indexOf("./build.sh") < runScript.indexOf("BUNDLE_ID=") && runScript.includes('subsystem == \\"$BUNDLE_ID\\"')],
   ["Docs mention Sessions menu", readme.includes("Sessions Menu") || docs.includes("Sessions Menu")],
   ["Docs mention hide idle behavior", readme.includes("Hide idle sessions") || docs.includes("Hide idle sessions")],

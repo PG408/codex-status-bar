@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 const fs = require("fs");
+const { statusBarValue } = require("./lib/runtime-environment");
 const os = require("os");
 const path = require("path");
 const { ensureStatusBarRunning, parseAppPathArg } = require("./lib/hook-manager");
@@ -8,26 +9,28 @@ const { sessionKindForPrompt } = require("./lib/session-kind");
 const { resolveSessionSurface } = require("./lib/session-surface");
 const { shouldSuppressSession } = require("./lib/session-visibility");
 const { normalizeHookPayload } = require("./lib/transcript-session");
-const { readTaskRecord } = require("./lib/task-record");
+const { readTaskRecord, readClaudeInterruption } = require("./lib/task-record");
+const { adaptClaudeHook, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
 
 const event = process.argv[2] || "unknown";
+const provider = providerFromArgs();
 const appPath = parseAppPathArg();
 const home = os.homedir();
-const dir = process.env.CODEX_STATUSBAR_DIR || path.join(home, ".codex", "statusbar");
-const stateDir = path.join(dir, "state.d");
+const dir = statusBarValue("DIR") || path.join(home, ".agent-status-bar");
+const stateDir = statusBarValue("STATE_DIR") || path.join(dir, "state.d");
 const debugLogPath = path.join(dir, "hooks-discovery.jsonl");
-const minToolVisibleMs = Number(process.env.CODEX_STATUSBAR_MIN_TOOL_VISIBLE_MS || 900);
-const maxToolVisibleMs = Number(process.env.CODEX_STATUSBAR_MAX_TOOL_VISIBLE_MS || 8000);
-const minPermissionVisibleMs = Number(process.env.CODEX_STATUSBAR_MIN_PERMISSION_VISIBLE_MS || 12000);
-const debugEnabled = process.env.CODEX_STATUSBAR_DEBUG === "1";
+const minToolVisibleMs = Number(statusBarValue("MIN_TOOL_VISIBLE_MS") || 900);
+const maxToolVisibleMs = Number(statusBarValue("MAX_TOOL_VISIBLE_MS") || 8000);
+const minPermissionVisibleMs = Number(statusBarValue("MIN_PERMISSION_VISIBLE_MS") || 12000);
+const debugEnabled = statusBarValue("DEBUG") === "1";
 
 let raw = "";
-process.stdin.on("data", (chunk) => {
-  raw += chunk;
-});
-process.stdin.on("end", run);
-process.stdin.on("error", run);
-setTimeout(run, 1000);
+if (require.main === module) {
+  process.stdin.on("data", (chunk) => { raw += chunk; });
+  process.stdin.on("end", run);
+  process.stdin.on("error", run);
+  setTimeout(run, 1000);
+}
 
 let done = false;
 
@@ -93,6 +96,11 @@ function labelForTool(toolName) {
     WebSearch: "Web search",
     TodoWrite: "Planning",
   };
+  if (provider === "claude") {
+    const claudeLabels = { Edit: "Editing", Write: "Editing", MultiEdit: "Editing",
+      NotebookEdit: "Editing", Task: "Subagent", Agent: "Subagent" };
+    if (claudeLabels[toolName]) return claudeLabels[toolName];
+  }
   return labels[toolName];
 }
 
@@ -113,7 +121,7 @@ function optionalSafeId(value) {
 }
 
 function statePathFor(sessionId) {
-  return path.join(stateDir, `${safeId(sessionId)}.json`);
+  return path.join(stateDir, `${provider === "claude" ? "claude-" : ""}${safeId(sessionId)}.json`);
 }
 
 function readPrevious(sessionId) {
@@ -189,7 +197,7 @@ function legacyPendingUserInputKey(turnId) {
   return `legacy-${turnId || "request-user-input"}`;
 }
 
-function normalizeFacts(main, subagents, pendingUserInputs) {
+function normalizeFacts(main, subagents, pendingUserInputs, runningMainTools) {
   const normalizedMain = normalizeMainFact(main);
   const normalizedPending = normalizePendingUserInputs(pendingUserInputs);
   if (normalizedMain.state === "needs_input") {
@@ -205,6 +213,7 @@ function normalizeFacts(main, subagents, pendingUserInputs) {
     main: normalizedMain,
     subagents: normalizeSubagents(subagents),
     pendingUserInputs: normalizedPending,
+    ...(provider === "claude" ? { runningMainTools: normalizeRunningMainTools(runningMainTools) } : {}),
   };
 }
 
@@ -213,7 +222,8 @@ function factsFromPrevious(prev) {
     return normalizeFacts(
       prev.statusFacts.main,
       prev.statusFacts.subagents,
-      prev.statusFacts.pendingUserInputs
+      prev.statusFacts.pendingUserInputs,
+      prev.statusFacts.runningMainTools
     );
   }
 
@@ -286,6 +296,52 @@ function updateMain(facts, patch) {
   };
 }
 
+function normalizeRunningMainTools(tools) {
+  if (!tools || typeof tools !== "object" || Array.isArray(tools)) return {};
+  return Object.fromEntries(Object.entries(tools).filter(([, tool]) => tool && typeof tool.tool === "string")
+    .map(([id, tool]) => [safeId(id), {
+      tool: tool.tool, startedAt: Number(tool.startedAt || 0), permission: tool.permission === true,
+    }]));
+}
+
+function latestMainTool(tools) {
+  return Object.entries(tools).reverse().sort(([, left], [, right]) => right.startedAt - left.startedAt)[0];
+}
+
+function runningMainToolKey(payload, tools) {
+  const id = toolUseIdFor(payload);
+  if (id) return id;
+  const matching = Object.fromEntries(Object.entries(tools).filter(([, tool]) => tool.tool === payload.tool_name));
+  return latestMainTool(matching)?.[0] || `legacy-tool-${safeId(payload.tool_name)}`;
+}
+
+// 普通工具与权限按调用 ID 独立收敛；主任务起点由 main 保留。
+function withRunningMainTools(facts, tools, fallbackTool = "") {
+  const permission = latestMainTool(Object.fromEntries(Object.entries(tools).filter(([, tool]) => tool.permission)))?.[1];
+  const latest = permission || latestMainTool(tools)?.[1];
+  return {
+    ...updateMain(facts, {
+      state: permission ? "permission" : latest ? "tool" : "thinking",
+      label: permission ? "Awaiting permission" : latest ? labelForTool(latest.tool) || "Using tool" : "Thinking",
+      tool: latest?.tool || fallbackTool,
+    }),
+    runningMainTools: tools,
+  };
+}
+
+function updateRunningMainTool(facts, payload, eventName, now) {
+  const tools = { ...facts.runningMainTools };
+  const id = runningMainToolKey(payload, tools);
+  if (eventName === "PostToolUse") {
+    if (!tools[id]) return facts;
+    delete tools[id];
+  } else {
+    tools[id] = { tool: payload.tool_name || "", startedAt: tools[id]?.startedAt || now,
+      permission: eventName === "PermissionRequest" || tools[id]?.permission === true };
+  }
+  return withRunningMainTools(facts, tools, payload.tool_name || "");
+}
+
 function pendingUserInputKeyFor(payload) {
   return toolUseIdFor(payload) || legacyPendingUserInputKey(turnIdFor(payload));
 }
@@ -349,19 +405,36 @@ function stopSubagent(facts, payload) {
   return { ...facts, subagents };
 }
 
-function stateFor(payload, prev, facts, now, transcriptContext = {}) {
+function stateFor(payload, prev, facts, now, transcriptContext = {}, eventName = event) {
   const sessionId = sessionIdFor(payload);
   const pid = Number(prev.pid || process.ppid || 0);
   const surface = resolveSessionSurface(payload, prev, process.env, { pid, sessionId });
-  const transcript = typeof payload.transcript_path === "string" ? payload.transcript_path : prev.transcript || "";
-  const taskRecord = facts.main.turnId
-    ? readTaskRecord(transcript, facts.main.turnId, prev.taskRecord, event === "Stop")
+  const transcript = provider === "claude" && isSubagentPayload(payload) ? prev.transcript || ""
+    : typeof payload.transcript_path === "string" ? payload.transcript_path : prev.transcript || "";
+  let taskRecord = facts.main.turnId
+    ? (provider === "claude" ? null : readTaskRecord(transcript, facts.main.turnId, prev.taskRecord, eventName === "Stop"))
     : null;
+  if (provider === "claude") {
+    const sameTurn = prev.taskRecord?.turnId === facts.main.turnId;
+    const startedAt = facts.main.startedAt || (sameTurn ? prev.taskRecord.startedAt : 0);
+    const interrupted = readClaudeInterruption(transcript, facts.main.turnId, startedAt);
+    const stopped = eventName === "Stop" && !isSubagentPayload(payload);
+    taskRecord = { turnId: facts.main.turnId, startedAt, transcript,
+      state: interrupted ? "interrupted" : stopped ? (payload.claude_stop_failure ? "failed" : "completed")
+        : facts.main.state === "done" && sameTurn ? prev.taskRecord.state : "running",
+      completedAt: stopped && !interrupted && !payload.claude_stop_failure
+        ? (sameTurn && prev.taskRecord.state === "completed" ? prev.taskRecord.completedAt : now)
+        : !stopped && sameTurn && facts.main.state === "done" ? prev.taskRecord.completedAt || 0 : 0 };
+  }
   if (taskRecord?.startedAt > 0 && facts.main.startedAt > 0) {
     facts = updateMain(facts, { startedAt: taskRecord.startedAt });
   }
   if (facts.main.state === "done" && taskRecord?.state === "interrupted") {
     facts = updateMain(facts, { state: "idle", label: "", tool: "", startedAt: 0 });
+  }
+  if (provider === "claude" && taskRecord?.state === "interrupted") {
+    facts = { ...updateMain(facts, { state: "idle", label: "", tool: "", startedAt: 0 }),
+      runningMainTools: {}, pendingUserInputs: {}, subagents: {} };
   }
   const visible = deriveVisibleState(facts);
   if (visible.startedAt > 0 && facts.main.startedAt > 0 && taskRecord?.startedAt > 0) {
@@ -395,6 +468,7 @@ function stateFor(payload, prev, facts, now, transcriptContext = {}) {
     startedAt: visible.startedAt,
     ts: now,
     statusFacts: facts,
+    ...(provider === "claude" ? claudeSessionFields(payload, prev, process.env) : {}),
   };
 }
 
@@ -404,8 +478,59 @@ function wait(ms) {
   }
 }
 
-function writeStateForEvent(inputPayload) {
-  const normalized = normalizeHookPayload(inputPayload);
+function writeStateForEvent(inputPayload, options = {}) {
+  if (provider === "claude") {
+    const sessionId = sessionIdFor(inputPayload);
+    if (!adaptClaudeHook(options.event || event, inputPayload, process.env, readPrevious(sessionId))) return false;
+    return withClaudeSessionLock(sessionId, () => applyStateForEvent(inputPayload, options));
+  }
+  return applyStateForEvent(inputPayload, options);
+}
+
+// Claude 并行工具会同时启动多个 hook 进程，读取到落盘的整段操作必须串行。
+function withClaudeSessionLock(sessionId, action) {
+  fs.mkdirSync(stateDir, { recursive: true });
+  const lockPath = statePathFor(sessionId) + ".lock";
+  const deadline = Date.now() + 4000;
+  let fd;
+  while (fd === undefined) {
+    try {
+      fd = fs.openSync(lockPath, "wx", 0o600);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      try {
+        const attrs = fs.statSync(lockPath);
+        const owner = Number(fs.readFileSync(lockPath, "utf8"));
+        let abandoned = !owner && Date.now() - attrs.mtimeMs > 5000;
+        if (Number.isInteger(owner) && owner > 0) {
+          try { process.kill(owner, 0); } catch (cause) { abandoned = cause.code === "ESRCH"; }
+        }
+        if (abandoned && fs.statSync(lockPath).ino === attrs.ino) fs.unlinkSync(lockPath);
+      } catch (cause) {
+        if (cause.code !== "ENOENT") throw cause;
+      }
+      if (Date.now() >= deadline) throw new Error("Timed out waiting for Claude session state lock");
+      wait(10);
+    }
+  }
+  try {
+    fs.writeFileSync(fd, String(process.pid));
+    return action();
+  } finally {
+    fs.closeSync(fd);
+    fs.unlinkSync(lockPath);
+  }
+}
+
+function applyStateForEvent(inputPayload, options = {}) {
+  if (!["codex", "claude"].includes(provider)) return false;
+  const previous = readPrevious(sessionIdFor(inputPayload));
+  const adapted = provider === "claude"
+    ? adaptClaudeHook(options.event || event, inputPayload, process.env, previous)
+    : { event: options.event || event, payload: inputPayload };
+  if (!adapted) return false;
+  const eventName = adapted.event;
+  const normalized = provider === "claude" ? { payload: adapted.payload } : normalizeHookPayload(adapted.payload);
   const payload = normalized.payload;
   const sessionId = sessionIdFor(payload);
   const nowMs = Date.now();
@@ -414,7 +539,7 @@ function writeStateForEvent(inputPayload) {
   const transcriptPath = typeof payload.transcript_path === "string"
     ? payload.transcript_path
     : prev.transcript || "";
-  if (shouldSuppressSession({
+  if (provider !== "claude" && shouldSuppressSession({
     transcriptPath,
     isInSessionIndex: hasSessionIndexEntry(sessionId),
   })) {
@@ -430,16 +555,26 @@ function writeStateForEvent(inputPayload) {
     prev,
     currentFacts,
     timestamp,
-    normalized
+    normalized,
+    eventName
   );
 
-  switch (event) {
+  switch (eventName) {
     case "UserPromptSubmit": {
+      if (provider === "claude" && !inSubagent && !turnIdFor(payload)) {
+        payload.turn_id = `claude-prompt-${nowMs}`;
+      }
       startedAt = facts.main.turnId === turnIdFor(payload) && facts.main.startedAt > 0
         ? facts.main.startedAt : now;
+      if (provider === "claude" && !inSubagent && facts.main.turnId !== turnIdFor(payload)) {
+        facts = { ...facts, runningMainTools: {} };
+      }
       facts = inSubagent
         ? updateSubagent(facts, payload, { state: "running", tool: toolName, startedAt, turnId: turnIdFor(payload) })
         : updateMain(facts, { state: "thinking", label: "Thinking", tool: toolName, turnId: turnIdFor(payload), startedAt });
+      if (provider === "claude" && !inSubagent && Object.keys(facts.runningMainTools).length) {
+        facts = withRunningMainTools(facts, facts.runningMainTools);
+      }
       writeJsonAtomic(statePathFor(sessionId), currentState(facts, now));
       return true;
     }
@@ -464,6 +599,7 @@ function writeStateForEvent(inputPayload) {
         return true;
       }
       facts = updateMain(facts, { state: "tool", label: labelForTool(toolName) || "Using tool", tool: toolName, turnId: turnIdFor(payload) || facts.main.turnId, startedAt });
+      if (provider === "claude") facts = updateRunningMainTool(facts, payload, "PreToolUse", now);
       writeJsonAtomic(statePathFor(sessionId), {
         ...currentState(facts, now),
         visibleUntilMs: nowMs + maxToolVisibleMs,
@@ -500,7 +636,12 @@ function writeStateForEvent(inputPayload) {
         return true;
       }
       if (!isActiveMainTurn(payload, facts, prev)) return false;
-      if (prev.state !== "permission") {
+      if (provider === "claude") {
+        facts = updateRunningMainTool(facts, payload, "PostToolUse", now);
+        writeJsonAtomic(statePathFor(sessionId), currentState(facts, now));
+        return true;
+      }
+      if (provider !== "claude" && prev.state !== "permission") {
         const waitMs = Math.max(0, Number(prev.minVisibleUntilMs || prev.visibleUntilMs || 0) - nowMs);
         if (prev.state === "tool" && waitMs > 0) {
           wait(waitMs);
@@ -523,13 +664,18 @@ function writeStateForEvent(inputPayload) {
       const afterCompactNow = Date.now() / 1000;
       if (!startedAt) startedAt = afterCompactNow;
       facts = updateMain(facts, { state: "thinking", label: "Thinking", tool: toolName, turnId: turnIdFor(payload) || facts.main.turnId, startedAt });
+      if (provider === "claude" && Object.keys(facts.runningMainTools).length) {
+        facts = withRunningMainTools(facts, facts.runningMainTools);
+      }
       writeJsonAtomic(statePathFor(sessionId), currentState(facts, afterCompactNow));
       return true;
     }
     case "PermissionRequest":
+      if (provider === "claude" && !inSubagent && !isActiveMainTurn(payload, facts, prev)) return false;
       facts = inSubagent
         ? updateSubagent(facts, payload, { state: "permission", tool: toolName, turnId: turnIdFor(payload), startedAt: Number(facts.subagents[agentKeyFor(payload)]?.startedAt || now) })
-        : updateMain(facts, { state: "permission", label: "Awaiting permission", tool: toolName, turnId: turnIdFor(payload) || facts.main.turnId, startedAt: 0 });
+        : updateMain(facts, { state: "permission", label: "Awaiting permission", tool: toolName, turnId: turnIdFor(payload) || facts.main.turnId, startedAt: provider === "claude" ? startedAt : 0 });
+      if (provider === "claude" && !inSubagent) facts = updateRunningMainTool(facts, payload, "PermissionRequest", now);
       writeJsonAtomic(statePathFor(sessionId), {
         ...currentState(facts, now),
         minVisibleUntilMs: nowMs + minPermissionVisibleMs,
@@ -544,8 +690,10 @@ function writeStateForEvent(inputPayload) {
       if (!isActiveMainTurn(payload, facts, prev)) return false;
       facts = {
         ...updateMain(facts, { state: "done", label: "", tool: "", turnId: turnIdFor(payload) || facts.main.turnId, startedAt: 0 }),
-        subagents: {},
+        subagents: provider === "claude" && !payload.claude_stop_failure && payload.background_tasks?.length
+          ? facts.subagents : {},
         pendingUserInputs: {},
+        ...(provider === "claude" ? { runningMainTools: {} } : {}),
       };
       writeJsonAtomic(statePathFor(sessionId), currentState(facts, now));
       return true;
@@ -571,6 +719,9 @@ function run() {
     payload = {};
   }
 
+  if (provider === "claude" && !adaptClaudeHook(event, payload, process.env, readPrevious(sessionIdFor(payload)))) {
+    process.exit(0);
+  }
   try {
     if (debugEnabled) {
       appendJsonl(debugLogPath, {
@@ -597,3 +748,5 @@ function run() {
 
   process.exit(0);
 }
+
+module.exports = { writeStateForEvent };

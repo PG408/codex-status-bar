@@ -1,6 +1,6 @@
 # Archive Chat Handling
 
-Codex Status Bar treats `state.d/<session_id>.json` as the runtime status source. Hook events write active states such as `thinking`, `tool`, `permission`, `compacting`, and `done`.
+Agent Status Bar treats `state.d/<session_id>.json` as the runtime status source. Hook events write active states such as `thinking`, `tool`, `permission`, `compacting`, and `done`.
 
 Archiving a Codex Desktop chat is different: it is thread metadata, not a runtime hook event. A chat can be archived without a `Stop` or `SessionEnd` hook reaching the status bar. When that happens, the session state file can remain stuck in an active state even though the thread has been removed from Codex's active list.
 
@@ -33,7 +33,7 @@ On each existing status-bar tick:
    - archived sessions do not appear in the Sessions menu.
    - if an archived session file is still active, rewrite it to `done` so undo archive cannot resurrect a fake running state.
 
-The overlay is best-effort. If SQLite is missing, locked, unreadable, or the table is unavailable, Codex Status Bar falls back to the existing `state.d` behavior.
+The overlay is best-effort. If SQLite is missing, locked, unreadable, or the table is unavailable, Agent Status Bar falls back to the existing `state.d` behavior.
 
 ## Undo Archive
 

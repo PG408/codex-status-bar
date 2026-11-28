@@ -8,6 +8,7 @@ struct SessionNotificationSnapshot: Equatable {
 }
 
 enum NotificationSoundRules {
+    static func completionKey(sessionId: String, turnId: String) -> String { sessionId + "\u{1f}" + turnId }
     static func shouldPlayCompletion(
         previous: [String: SessionNotificationSnapshot],
         current: [String: SessionNotificationSnapshot],
@@ -25,7 +26,7 @@ enum NotificationSoundRules {
             guard snapshot.state == "done", !snapshot.turnId.isEmpty,
                   snapshot.completedAt.isFinite, snapshot.completedAt > 0,
                   snapshot.completedAt >= observationStartedAt else { return nil }
-            return sessionId + "\u{1f}" + snapshot.turnId
+            return completionKey(sessionId: sessionId, turnId: snapshot.turnId)
         })
     }
 }
@@ -37,9 +38,17 @@ struct CompletionSoundObserver {
         _ snapshots: [String: SessionNotificationSnapshot],
         observationStartedAt: Double
     ) -> Bool {
+        !consumeKeys(snapshots, observationStartedAt: observationStartedAt).isEmpty
+    }
+
+    mutating func consumeKeys(_ snapshots: [String: SessionNotificationSnapshot], observationStartedAt: Double) -> Set<String> {
         let completed = NotificationSoundRules.completionKeys(snapshots, observationStartedAt: observationStartedAt)
-        let hasNewCompletion = !completed.subtracting(notified).isEmpty
+        let fresh = completed.subtracting(notified)
         notified.formUnion(completed)
-        return hasNewCompletion
+        return fresh
+    }
+
+    func unconsumedKeys(_ snapshots: [String: SessionNotificationSnapshot], observationStartedAt: Double) -> Set<String> {
+        NotificationSoundRules.completionKeys(snapshots, observationStartedAt: observationStartedAt).subtracting(notified)
     }
 }

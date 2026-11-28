@@ -21,7 +21,12 @@ struct TranscriptTurnSnapshot: Equatable {
 }
 
 enum TranscriptStateRules {
-    static func terminalState(in text: String, after stateTimestamp: Double) -> TranscriptTerminalState {
+    static func terminalState(
+        in text: String, after stateTimestamp: Double, provider: String = "codex", turnId: String = ""
+    ) -> TranscriptTerminalState {
+        if provider == "claude" {
+            return claudeTerminalState(in: text, after: stateTimestamp, turnId: turnId)
+        }
         var latestTimestamp = stateTimestamp
         var latestState = TranscriptTerminalState.none
 
@@ -48,6 +53,45 @@ enum TranscriptStateRules {
             }
         }
 
+        return latestState
+    }
+
+    private static func claudeTerminalState(
+        in text: String, after stateTimestamp: Double, turnId: String
+    ) -> TranscriptTerminalState {
+        var latestTimestamp = stateTimestamp
+        var latestState = TranscriptTerminalState.none
+        let markers: Set<String> = [
+            "[Request interrupted by user]", "[Request interrupted by user for tool use]",
+        ]
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let secondsFormatter = ISO8601DateFormatter()
+        for line in text.split(separator: "\n") {
+            guard let data = String(line).data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  object["type"] as? String == "user", object["isSidechain"] as? Bool != true,
+                  object["isMeta"] as? Bool != true,
+                  let message = object["message"] as? [String: Any],
+                  let timestampText = object["timestamp"] as? String,
+                  let timestamp = (formatter.date(from: timestampText) ?? secondsFormatter.date(from: timestampText))?
+                    .timeIntervalSince1970, timestamp > latestTimestamp else { continue }
+            let promptId = object["promptId"] as? String ?? object["turnPromptId"] as? String ?? ""
+            if !turnId.isEmpty, !promptId.isEmpty, promptId != turnId { continue }
+            let content: String
+            if let text = message["content"] as? String {
+                content = text
+            } else if let blocks = message["content"] as? [[String: Any]] {
+                content = blocks.filter { $0["type"] as? String == "text" }
+                    .compactMap { $0["text"] as? String }.joined(separator: "\n")
+            } else {
+                continue
+            }
+            let normalized = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !normalized.isEmpty else { continue }
+            latestTimestamp = timestamp
+            latestState = markers.contains(normalized) ? .interrupted : .none
+        }
         return latestState
     }
 

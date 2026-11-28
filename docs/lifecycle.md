@@ -1,24 +1,59 @@
 # Lifecycle And Self-Repair
 
-Codex Status Bar is a hook-launched local tool instead of a manually managed
+Agent Status Bar is a hook-launched local tool instead of a manually managed
 menu bar app. Codex hooks can start it after visible activity, and the app can
 repair its own hook configuration on startup.
 
 ## Startup Hook Repair
 
+The application is `AgentStatusBar.app` (`gaobo.gl.agent-status-bar`). Its
+startup requests a graceful exit from the previous CodexStatusBar application.
+It never requests termination of Codex or Claude provider applications.
+Supported preferences migrate from the previous bundle identifier through the
+allowlisted preference rules, excluding status item position and visibility.
+
+Before loading state, the app copies valid, unexpired JSON files from
+`~/.codex/statusbar/state.d/` to `~/.agent-status-bar/state.d/`. Existing
+destination files are preserved. The source directory is read-only; completion
+is marked under the new root. Failures are contained and can retry next launch.
+An explicit state-directory override is respected.
+
 On app startup, Swift schedules a background hook repair. The repair runs the bundled installer:
 
 ```text
-CodexStatusBar.app/Contents/Resources/install-codex-statusbar.js
+AgentStatusBar.app/Contents/Resources/install-agent-statusbar.js
 ```
 
-The installer is idempotent and only removes hooks whose command contains Codex Status Bar marker scripts:
+The installer is idempotent and only removes hooks whose command contains Agent Status Bar marker scripts:
 
-- `codex-status-writer.js`
-- `codex-lifecycle-writer.js`
+- `agent-status-writer.js`
+- `agent-lifecycle-writer.js`
+- legacy `codex-status-writer.js` and `codex-lifecycle-writer.js`
 - `codex-hook-logger.js`
 
-Unrelated user Codex hooks are preserved. Swift does not maintain a separate install-signature state file; the bundled installer is the single source of truth for hook generation and repair.
+Unrelated user hooks and settings are preserved. In addition to
+`~/.codex/hooks.json`, the installer merges hooks into
+`~/.claude/settings.json` when the `.claude` directory exists. It registers
+`SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`,
+`PostToolUseFailure`, `PermissionRequest`, `PreCompact`, `Stop`, `StopFailure`,
+`SubagentStart`, and `SubagentStop`, using the shared scripts with
+`--provider claude`, a five-second timeout, and no hook stdout.
+
+Before writing an existing configuration, the installer keeps its first copy
+as `.bak-agent-status-bar` and its immediately preceding version as
+`.bak-agent-status-bar-latest`. Writes use atomic rename; an identical install
+does not rewrite the file. Invalid JSON is reported rather than overwritten.
+Swift does not maintain a separate install-signature state file; the bundled
+installer is the single source of truth for both providers' repair.
+
+Hook commands point to `~/.agent-status-bar/bin/agent-status-writer.js` and
+`agent-lifecycle-writer.js`, with shared `lib/` beside them. Both standalone
+installation and startup repair stage a complete runtime, publish an immutable
+content-hashed directory under `hook-runtimes/`, then atomically replace the
+`bin` symlink. Identical content and symlink targets are not rewritten. Previous
+versions remain available until uninstall so in-flight Node hooks resolve all
+dependencies within the same version. Configurations are updated only after
+the runtime is ready. Commands never include the installing app's path.
 
 ## Node Discovery
 
@@ -37,13 +72,22 @@ The standalone installer and app-triggered repair both execute the same installe
 
 ## Hook App Launch
 
-After `SessionStart` or any visible activity event writes a session state file, the hook writer calls the shared app launcher. The launcher opens:
+After `SessionStart` or any visible activity event writes a session state file,
+the hook writer calls the shared app launcher. After its running-process check,
+the launcher first uses:
 
 ```text
-CodexStatusBar.app
+open -g -b gaobo.gl.agent-status-bar
 ```
 
-The path is resolved from `CODEX_STATUSBAR_APP_PATH`, from bundled resources, or from the local `build/CodexStatusBar.app` development path. Before inspecting processes, the launcher verifies the app directory, `Contents/Info.plist`, and the expected executable. It then compares canonical executable paths against `CodexStatusBar.app/Contents/MacOS/CodexStatusBar`. Only an exact path match suppresses launch; an old same-name process, a prefix-similar path, or another app bundle does not suppress the target. Canonical comparison also treats a symbolic link to the same bundle as the same running app and preserves paths containing spaces.
+If bundle lookup fails, it falls back to the installation's `app-path.json` in
+`~/.agent-status-bar/`, validating the app directory, Info.plist and executable
+before opening it. Explicit development overrides remain available. Canonical
+executable path comparison suppresses duplicate launches for the known bundle,
+including symlinks and paths with spaces. An app move can leave the fallback
+path stale until startup repair runs, while bundle lookup and fixed-path state
+writes continue to work. Existing Codex processes that cached pre-upgrade
+bundle paths need one restart; the installer cannot replace an in-memory command.
 
 This means a new CLI or Desktop hook can bring the status bar back after crash, force quit, or automatic exit. No LaunchAgent, login item, or background daemon is installed.
 
@@ -64,11 +108,36 @@ Swift treats `state.d/<session_id>.json` as recoverable display state with a fix
 
 This keeps current sessions visible while preventing stale files from accumulating indefinitely.
 
+Claude records use the same retention and idle-menu rules. Their desktop host
+is identified only by `com.anthropic.claudefordesktop`; Codex running state
+cannot keep a Claude task active. Task timing starts at `UserPromptSubmit`
+and survives `PreCompact` followed by `SessionStart source: compact`.
+
+Both observed Claude user-interruption messages are recognized from the
+transcript, including when no Stop hook arrives. Normal completion is recorded
+by `Stop`; `StopFailure`, interruption, archive, and SessionEnd alone do not
+authorize completion sounds. A normal completion is consumed once per session
+and prompt, including while sounds are muted.
+
+Desktop titles and archive flags are read from
+`~/Library/Application Support/Claude/claude-code-sessions/<account>/<org>/local_<uuid>.json`,
+matched first by `hostSessionId`, with `cliSessionId` as fallback. Deleted UUID
+markers remove their state and pending completion presentation. Missing metadata
+has a ten-minute observation grace period before resting sessions can be hidden;
+unreadable directories do not establish absence. Reads occur during metadata refresh, normally at the
+five-second maintenance interval and on menu opening or hook changes. This
+internal format is undocumented. Missing or malformed files fall back to the
+payload title and no known archive flag. Archived Claude tasks are settled and
+excluded from the lead session and menu without authorizing a completion sound.
+
 ## Auto Exit
+
+There is no launcher command or global shortcut keeping the status bar resident.
 
 The app exits after a delay when all conditions are true:
 
 - no Codex Desktop app is running
+- no Claude desktop app is running
 - no live session exists
 - no `permission`, `needs_input`, `tool`, `thinking`, `compacting`, or `waiting` session is visible
 
@@ -76,11 +145,17 @@ The delay prevents short gaps between hook writes from causing premature exit. A
 
 ## Uninstall Boundary
 
-`scripts/uninstall-codex-statusbar.js` uses the same marker filtering as install/repair. It removes only Codex Status Bar hook commands and does not modify unrelated user hooks.
+`scripts/uninstall-agent-statusbar.js` uses the same marker filtering as install/repair. It removes only Agent Status Bar hook commands and does not modify unrelated user hooks.
+It also removes `~/.agent-status-bar/bin/`, `hook-runtimes/` and `app-path.json`;
+session state, preferences and unread records are retained.
+
+The same boundary applies to Claude settings. Tests use temporary HOME
+directories and never install into real user settings. Building the app does
+not run its startup repair; launching the built app does.
 
 ## Hook Trust Boundary
 
-Codex owns command hook trust and review. Codex Status Bar can write the hook
+Codex owns command hook trust and review. Agent Status Bar can write the hook
 configuration and observe whether hook events arrive, but it cannot reliably
 read Codex's private trust state. If hooks are installed but status updates do
 not appear, review them from Codex with `/hooks`.
