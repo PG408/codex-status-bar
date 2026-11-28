@@ -64,8 +64,22 @@ template-tinted, scaled by animation or replaced with a star. When an app is
 unavailable, the same neutral `Cx` / `Cl` abbreviation is used. No vendor logos
 are added as resources; the old Codex templates are no longer copied into the app.
 
-The source image occupies 16pt inside an 18pt icon slot, centered within the
-menu bar height. Rasterized status images support 1x and 2x representations and
+Only menu bar icons (including notices) trim the application's own transparent
+padding. `ApplicationIconStore` rasterizes the source at 256px, finds the solid
+body bounds (alpha above 128/255, excluding shadows), and caches the resulting
+cropped image and bounds per
+bundle. If measurement fails, it uses the standard 100/1024 inset on each side.
+The original 16pt source and its padding remain unchanged for menu rows.
+
+Verification measures the final solid body in native `NSStatusBarButton`
+captures, not the 18pt image canvas or its drawing rectangle. On Retina the
+body must be 32px high for both providers, including Claude's orange area.
+Light/dark captures also check that adding the badge preserves body size.
+
+The cropped visible image fits a 16pt square inside an 18pt icon slot while
+preserving its aspect ratio and centering both axes. The badge follows the
+visible image's bottom-right corner, retaining its 6pt diameter, 1pt extension
+and 1pt transparent gap. Rasterized status images support 1x and 2x representations and
 use the effective menu bar appearance. With no visible sessions, the most recent
 retained session supplies the source icon without a dot. With no sessions at
 all, Codex is the fallback. This presentation fallback does not change lead

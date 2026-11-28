@@ -21,7 +21,6 @@ enum SessionStatusDrawing {
 }
 
 enum ApplicationStatusIconRenderer {
-    static let badgeRect = NSRect(x: 12, y: 0, width: 6, height: 6)
     static let gapWidth: CGFloat = 1
 
     static func image(source: NSImage?, provider: String, tone: SessionRowStatus.Tone,
@@ -32,8 +31,10 @@ enum ApplicationStatusIconRenderer {
             context.saveGState()
             context.beginTransparencyLayer(in: NSRect(x: 0, y: 0, width: 18, height: 18), auxiliaryInfo: nil)
             defer { context.endTransparencyLayer(); context.restoreGState() }
+            let iconRect = ApplicationIconGeometryRules.iconRect(sourceSize: source?.size)
+            let badgeRect = ApplicationIconGeometryRules.badgeRect(iconRect: iconRect)
             if let source {
-                source.draw(in: NSRect(x: 1, y: 1, width: 16, height: 16), from: .zero, operation: .sourceOver, fraction: 1)
+                source.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1)
             } else {
                 let attributes: [NSAttributedString.Key: Any] = [
                     .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.labelColor,

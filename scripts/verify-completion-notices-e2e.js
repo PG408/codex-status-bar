@@ -101,6 +101,7 @@ final class TestButton: NSButton {
 }
 final class TestStatusItem { let button: TestButton? = TestButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24)); var length: CGFloat = 24 }
 final class TestIcons {
+    func menuBarImage(provider: String) -> NSImage? { image(provider: provider) }
     func image(provider: String) -> NSImage? {
         NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
             (provider == "claude" ? NSColor.systemOrange : NSColor.systemGreen).setFill(); rect.fill(); return true
@@ -438,7 +439,7 @@ ${block("func chooseCompletionNoticeDuration(_")}
 `;
 fs.writeFileSync(path.join(dir, "Replay.swift"), source);
 const sources = ["GlobalShortcutRules", "GlobalShortcutUI", "NotificationSoundRules", "StatusBarTitleRules", "CompletionNoticeRules", "CompletionUnreadStore", "SessionMenuRules", "MenuViews",
-  "TaskTimingStore", "TranscriptStateRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "StatusItemBitmapRenderer", "ApplicationStatusIconRenderer"];
+  "TaskTimingStore", "TranscriptStateRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "StatusItemBitmapRenderer", "StatusBarIconRules", "ApplicationStatusIconRenderer"];
 try {
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), path.join(dir, "Replay.swift"), "-o", path.join(dir, "replay"), "-framework", "Cocoa"]);
   console.log(run(path.join(dir, "replay"), []));

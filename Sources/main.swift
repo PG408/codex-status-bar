@@ -1690,7 +1690,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     func applyCompletionBanner(_ banner: CompletionNoticeBanner, to button: NSStatusBarButton) {
         let layout = statusTitleLayout(label: banner.label, timer: "")
         let height = max(button.bounds.height, NSStatusItem.squareLength)
-        let sourceIcon = ApplicationStatusIconRenderer.image(source: applicationIcons.image(provider: banner.provider),
+        let sourceIcon = ApplicationStatusIconRenderer.image(source: applicationIcons.menuBarImage(provider: banner.provider),
             provider: banner.provider, tone: banner.iconTone)
         let content = StatusItemBitmapContent(size: NSSize(width: layout.itemWidth, height: height), icon: sourceIcon,
             iconRect: NSRect(x: statusIconLeftInset, y: (height - statusIconWidth) / 2, width: statusIconWidth, height: statusIconWidth),
@@ -1768,7 +1768,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         let source = SessionMenuRules.menuBarIcon(provider: activeProvider, style: iconStyle.rawValue, hasPet: petImage != nil)
         if source == "pet", let petImage { return petIcon(source: petImage, state: state, frame: frame) }
         let tone = defaultIconTone
-        return ApplicationStatusIconRenderer.image(source: applicationIcons.image(provider: activeProvider),
+        return ApplicationStatusIconRenderer.image(source: applicationIcons.menuBarImage(provider: activeProvider),
             provider: activeProvider, tone: tone,
             opacity: StatusBarIconRules.opacity(tone: tone, frame: frame))
     }

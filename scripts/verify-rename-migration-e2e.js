@@ -330,7 +330,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
   fs.writeFileSync(sourcePath, source);
   const sources = ["RuntimeEnvironment", "PreferenceMigrationRules", "PreferenceMigrator", "StateMigrationStore",
     "SessionStateRules", "TranscriptStateRules", "SessionMenuRules", "MenuViews", "ApplicationIconStore",
-    "TaskTimingStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "SessionVisibilityRules", "StatusBarTitleRules", "CompletionNoticeRules", "NotificationSoundRules", "ApplicationStatusIconRenderer"];
+    "TaskTimingStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "SessionVisibilityRules", "StatusBarTitleRules", "CompletionNoticeRules", "NotificationSoundRules", "StatusBarIconRules", "ApplicationStatusIconRenderer"];
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), sourcePath,
     "-o", path.join(dir, "native-replay"), "-framework", "Cocoa"]);
   const native = cp.spawnSync(path.join(dir, "native-replay"), [], { env, encoding: "utf8", timeout: 60000 });

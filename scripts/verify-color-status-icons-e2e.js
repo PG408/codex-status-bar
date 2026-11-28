@@ -9,6 +9,10 @@ const path = require("path");
 // 无可见会话仍显示名字、idle/done/waiting 泄漏名字、完成提示受开关干扰。
 // 五状态风险：原始工具文案泄漏、已读 done/等待误显绿点、失败误显蓝点、
 // 菜单栏/行/tooltip 颜色或文案分叉、长工具仍快闪、合并运行状态影响原有声音与计时。
+// 裁边风险：按逻辑尺寸而非像素测量、上下翻转、缓存串 bundle、误裁列表图标、
+// 非正方形图标拉伸或偏心、空图标不兜底、角标仍贴画布而非可见图标、透明环擦除父背景。
+// 主体测量风险：阴影被算进尺寸、低分辨率裁剪残留边距、只测画布而漏掉按钮缩放、
+// 橙色主体仍小于 alpha 边界、角标使主体缩小。用实际菜单栏按钮的像素截图复核。
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, ".tmp/color-status-icons-e2e");
 fs.mkdirSync(output, { recursive: true });
@@ -137,6 +141,7 @@ ${block("func toggleSessionName()")}
     c.visibleIds = ["codex", "claude"]
     var checks: [[String: Any]] = []
     var badgeMeasurements: [[String: Any]] = []
+    var cropMeasurements: [[String: Any]] = []
     func check(_ passed: Bool, _ name: String) { checks.append(["name": name, "passed": passed]); print((passed ? "PASS " : "FAIL ") + name) }
     let preference = ReplayController()
     preference.restoreSessionNamePreference()
@@ -244,6 +249,190 @@ ${block("func toggleSessionName()")}
     func close(_ a: NSColor, _ b: NSColor) -> Bool {
         let a = a.usingColorSpace(.deviceRGB)!, b = b.usingColorSpace(.deviceRGB)!
         return abs(a.redComponent - b.redComponent) < 0.06 && abs(a.greenComponent - b.greenComponent) < 0.06 && abs(a.blueComponent - b.blueComponent) < 0.06
+    }
+    func visibleBounds(_ bitmap: NSBitmapImageRep) -> NSRect? {
+        var xs: [Int] = [], ys: [Int] = []
+        for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
+            if bitmap.colorAt(x: x, y: y)!.alphaComponent > 128.0 / 255 { xs.append(x); ys.append(y) }
+        } }
+        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return nil }
+        let scale = CGFloat(bitmap.pixelsWide) / 18
+        return NSRect(x: CGFloat(minX) / scale, y: 18 - CGFloat(maxY + 1) / scale,
+            width: CGFloat(maxX - minX + 1) / scale, height: CGFloat(maxY - minY + 1) / scale)
+    }
+    let cropCases: [(String, NSRect)] = [
+        ("standard", NSRect(x: 100, y: 100, width: 824, height: 824)),
+        ("faint-shadow", NSRect(x: 100, y: 100, width: 824, height: 824)),
+        ("strong-shadow", NSRect(x: 100, y: 100, width: 824, height: 824)),
+        ("offset", NSRect(x: 80, y: 160, width: 760, height: 760)),
+        ("portrait", NSRect(x: 160, y: 80, width: 400, height: 800)),
+        ("landscape", NSRect(x: 80, y: 160, width: 800, height: 400)),
+        ("opaque", NSRect(x: 0, y: 0, width: 1024, height: 1024))]
+    let cropBottom = NSColor(srgbRed: 0.95, green: 0.45, blue: 0.1, alpha: 1)
+    let cropTop = NSColor(srgbRed: 0.7, green: 0.3, blue: 0.8, alpha: 1)
+    for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+        let canvas = Canvas(frame: NSRect(x: 0, y: 0, width: 560, height: cropCases.count * 36))
+        canvas.appearance = NSAppearance(named: appearance)
+        for (index, entry) in cropCases.enumerated() {
+            var loaded: [String] = []
+            let store = ApplicationIconStore(load: { bundle in
+                loaded.append(bundle)
+                return NSImage(size: NSSize(width: 1024, height: 1024), flipped: false) { rect in
+                    if entry.0 == "faint-shadow" { NSColor.black.withAlphaComponent(0.02).setFill(); rect.fill() }
+                    if entry.0 == "strong-shadow" { NSColor.black.withAlphaComponent(0.4).setFill(); rect.fill() }
+                    let target = NSRect(x: entry.1.minX / 1024 * rect.width, y: entry.1.minY / 1024 * rect.height,
+                        width: entry.1.width / 1024 * rect.width, height: entry.1.height / 1024 * rect.height)
+                    cropBottom.setFill(); target.fill()
+                    cropTop.setFill()
+                    NSRect(x: target.minX, y: target.midY, width: target.width, height: target.height / 2).fill()
+                    return true
+                }
+            })
+            let rowSource = store.image(provider: "claude")!
+            let raw = ApplicationStatusIconRenderer.image(source: rowSource, provider: "claude", tone: .none)
+            let before = pixels(raw).representation(using: .png, properties: [:])!
+            let cropped = store.menuBarImage(provider: "claude")!
+            let cached = store.menuBarImage(provider: "claude")!
+            let icon = ApplicationStatusIconRenderer.image(source: cropped, provider: "claude", tone: .none)
+            let iconRect = ApplicationIconGeometryRules.iconRect(sourceSize: cropped.size)
+            let badge = ApplicationIconGeometryRules.badgeRect(iconRect: iconRect)
+            let badged = ApplicationStatusIconRenderer.image(source: cropped, provider: "claude", tone: .red)
+            check(cropped === cached && loaded.count == 1 && store.image(provider: "claude") === rowSource,
+                  theme + " " + entry.0 + " cropped source is cached by bundle without replacing row source")
+            check(rowSource.size == NSSize(width: 16, height: 16) && pixels(raw).representation(using: .png, properties: [:]) == before,
+                  theme + " " + entry.0 + " row geometry and pixels remain unchanged")
+            _ = store.menuBarImage(provider: "codex")
+            check(loaded.count == 2 && Set(loaded).count == 2 && store.menuBarSourceBounds.count == 2,
+                  theme + " " + entry.0 + " distinct bundles maintain independent crop caches")
+            canvas.appearance?.performAsCurrentDrawingAppearance {
+                for scale in [1, 2] {
+                    let body = visibleBounds(pixels(icon, scale: scale))!
+                    check(abs(max(body.width, body.height) - 16) <= 0.5 && abs(body.midX - 9) <= 0.5 && abs(body.midY - 9) <= 0.5,
+                          theme + " " + entry.0 + " \\(scale)x visible body is approximately 16pt and centered")
+                    check(abs(body.width / body.height - entry.1.width / entry.1.height) < 0.08,
+                          theme + " " + entry.0 + " \\(scale)x cropping retains source aspect ratio")
+                    let source = pixels(icon, scale: scale)
+                    check(close(color(source, Double(iconRect.midX), Double(iconRect.minY + 2)), cropBottom) &&
+                          close(color(source, Double(iconRect.midX), Double(iconRect.maxY - 2)), cropTop),
+                          theme + " " + entry.0 + " \\(scale)x crop preserves top and bottom orientation")
+                    let bitmap = pixels(badged, scale: scale)
+                    check(close(color(bitmap, Double(badge.midX), Double(badge.midY)), .systemRed) && badge.maxX == iconRect.maxX + 1 && badge.minY == iconRect.minY - 1,
+                          theme + " " + entry.0 + " \\(scale)x badge follows visible bottom-right corner")
+                    let gap = color(bitmap, Double(badge.minX - 0.5), Double(badge.midY)).alphaComponent
+                    check(gap < (scale == 1 ? 0.15 : 0.03), theme + " " + entry.0 + " \\(scale)x badge gap stays transparent")
+                    if entry.0 == "standard" {
+                        let row = visibleBounds(pixels(raw, scale: scale))!
+                        check(row.height <= 14 && body.height >= 15.5, theme + " \\(scale)x original padded row stays about 13pt while menu bar grows to 16pt")
+                    }
+                    cropMeasurements.append(["theme": theme, "case": entry.0, "scale": scale, "visibleWidthPt": body.width,
+                        "visibleHeightPt": body.height, "centerY": body.midY, "badgeX": badge.minX, "badgeY": badge.minY, "gapAlpha": gap])
+                }
+            }
+            let label = NSTextField(labelWithString: entry.0 + " (row / bar / badge)")
+            label.frame = NSRect(x: 12, y: index * 36 + 7, width: 270, height: 20); canvas.addSubview(label)
+            for (column, preview) in [raw, icon, badged].enumerated() {
+                let imageView = NSImageView(frame: NSRect(x: 300 + column * 65, y: index * 36 + 7, width: 18, height: 18))
+                imageView.image = preview; canvas.addSubview(imageView)
+            }
+        }
+        let bitmap = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds)!
+        canvas.appearance?.performAsCurrentDrawingAppearance { canvas.cacheDisplay(in: canvas.bounds, to: bitmap) }
+        try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: directory + "/crop-" + theme + ".png"))
+    }
+    let emptyStore = ApplicationIconStore(load: { _ in NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in true } })
+    let empty = emptyStore.menuBarImage(provider: "claude")!
+    check(emptyStore.menuBarSourceBounds["com.anthropic.claudefordesktop"] == ApplicationIconGeometryRules.fallbackBounds && empty === emptyStore.menuBarImage(provider: "claude"),
+          "unmeasurable transparent image uses cached standard 100/1024 inset")
+    check(visibleBounds(pixels(ApplicationStatusIconRenderer.image(source: empty, provider: "claude", tone: .none))) == nil,
+          "empty fallback does not invent opaque source pixels")
+    let installed = ApplicationIconStore()
+    for provider in ["codex", "claude"] {
+        if let source = installed.menuBarImage(provider: provider) {
+            let icon = ApplicationStatusIconRenderer.image(source: source, provider: provider, tone: .none)
+            let original = ApplicationStatusIconRenderer.image(source: installed.image(provider: provider), provider: provider, tone: .none)
+            for scale in [1, 2] {
+                if let visible = visibleBounds(pixels(icon, scale: scale)) {
+                    let rowBounds = visibleBounds(pixels(original, scale: scale))!
+                    let measured = installed.menuBarSourceBounds[SessionMenuRules.applicationBundleId(provider: provider)]!
+                    cropMeasurements.append(["case": "installed-" + provider, "scale": scale,
+                        "visibleWidthPt": visible.width, "visibleHeightPt": visible.height, "centerY": visible.midY,
+                        "originalVisibleWidthPt": rowBounds.width, "originalVisibleHeightPt": rowBounds.height,
+                        "sourceBounds": [measured.minX, measured.minY, measured.width, measured.height]])
+                    check(visible.height >= rowBounds.height && visible.width >= rowBounds.width,
+                          "installed " + provider + " \\(scale)x trim does not shrink visible source")
+                    for (name, image) in [("original", original), ("cropped", icon)] {
+                        try! pixels(image, scale: scale).representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: directory + "/installed-" + provider + "-" + name + "-\\(scale)x.png"))
+                    }
+                    check(visible.height == 16 && abs(visible.midY - 9) <= 0.5,
+                          "installed " + provider + " \\(scale)x icon reaches approximately sixteen visible points and stays centered")
+                }
+            }
+        }
+    }
+    func nativeMenuBarPixels(_ icon: NSImage, appearance: NSAppearance.Name) -> (NSBitmapImageRep, NSRect)? {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        guard let button = item.button else { return nil }
+        button.appearance = NSAppearance(named: appearance)
+        button.image = icon; button.imagePosition = .imageOnly
+        button.imageScaling = .scaleProportionallyDown
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        guard let bitmap = button.bitmapImageRepForCachingDisplay(in: button.bounds) else { return nil }
+        button.effectiveAppearance.performAsCurrentDrawingAppearance { button.cacheDisplay(in: button.bounds, to: bitmap) }
+        return (bitmap, button.bounds)
+    }
+    func subjectPixels(_ bitmap: NSBitmapImageRep, matching: (NSColor) -> Bool) -> NSRect? {
+        var xs: [Int] = [], ys: [Int] = []
+        for y in 0..<bitmap.pixelsHigh { for x in 0..<bitmap.pixelsWide {
+            let pixel = bitmap.colorAt(x: x, y: y)!.usingColorSpace(.deviceRGB)!
+            if pixel.alphaComponent > 128.0 / 255 && matching(pixel) { xs.append(x); ys.append(y) }
+        } }
+        guard let x = xs.min(), let y = ys.min() else { return nil }
+        return NSRect(x: x, y: y, width: xs.max()! - x + 1, height: ys.max()! - y + 1)
+    }
+    func isBadgeRed(_ color: NSColor) -> Bool {
+        color.redComponent - color.greenComponent > 0.25 && color.redComponent - color.blueComponent > 0.25 &&
+            abs(color.greenComponent - color.blueComponent) < 0.07
+    }
+    for provider in ["codex", "claude"] {
+        guard let source = installed.menuBarImage(provider: provider) else { continue }
+        let icon = ApplicationStatusIconRenderer.image(source: source, provider: provider, tone: .none)
+        for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+            if let (bitmap, bounds) = nativeMenuBarPixels(icon, appearance: appearance) {
+                let subject = subjectPixels(bitmap) { _ in true }!
+                let scale = CGFloat(bitmap.pixelsHigh) / bounds.height
+                cropMeasurements.append(["case": "native-menu-bar-" + provider, "theme": theme, "scale": scale,
+                    "subjectWidthPx": subject.width, "subjectHeightPx": subject.height, "canvasHeightPx": bitmap.pixelsHigh])
+                check(subject.height == 16 * scale && subject.width == 16 * scale,
+                      "native menu bar " + provider + " " + theme + " solid body is sixteen points square")
+                if provider == "claude" {
+                    let orange = subjectPixels(bitmap) { c in
+                        c.redComponent > 0.6 && c.redComponent - c.greenComponent > 0.13 &&
+                        c.greenComponent - c.blueComponent > 0.035 && c.blueComponent < 0.59
+                    }!
+                    cropMeasurements.append(["case": "native-orange-body-claude", "theme": theme, "scale": scale,
+                        "subjectWidthPx": orange.width, "subjectHeightPx": orange.height])
+                    check(orange.width == 16 * scale && orange.height == 16 * scale,
+                          "native Claude orange body itself is thirty-two Retina pixels square")
+                }
+                try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: directory + "/native-menu-bar-" + provider + "-" + theme + ".png"))
+                let badged = ApplicationStatusIconRenderer.image(source: source, provider: provider, tone: .red)
+                if let (badgeBitmap, _) = nativeMenuBarPixels(badged, appearance: appearance) {
+                    try badgeBitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: directory + "/native-menu-bar-" + provider + "-" + theme + "-badge.png"))
+                    guard let badge = subjectPixels(badgeBitmap, matching: isBadgeRed),
+                          let body = subjectPixels(badgeBitmap, matching: { !isBadgeRed($0) }) else {
+                        check(false, "native " + provider + " " + theme + " badge and body pixels are present")
+                        continue
+                    }
+                    check(body == subject, "native " + provider + " " + theme + " badge does not reserve space or shrink body")
+                    check(abs(badge.maxX - subject.maxX - scale) <= 1 && abs(badge.maxY - subject.maxY - scale) <= 1,
+                          "native " + provider + " " + theme + " badge extends one point beyond body bottom-right")
+                    cropMeasurements.append(["case": "native-badged-" + provider, "theme": theme, "scale": scale,
+                        "subjectWidthPx": body.width, "subjectHeightPx": body.height,
+                        "badgeRightPx": badge.maxX, "badgeBottomPx": badge.maxY, "subjectRightPx": subject.maxX, "subjectBottomPx": subject.maxY])
+                } else { check(false, "native badge screenshot available") }
+            } else { check(false, "native menu bar screenshot available for " + provider + " " + theme) }
+        }
     }
     let aliases: [(String, Bool, String, SessionRowStatus.Tone)] = [
         ("thinking",false,"Running",.blue), ("tool",false,"Running",.blue), ("compacting",false,"Running",.blue), ("subagent",false,"Running",.blue),
@@ -392,7 +581,7 @@ ${block("func toggleSessionName()")}
     c.completionNotices.banner = nil; c.applyTitle()
     check(c.statusItem.button!.image !== banner && c.activeStartedAt == origin, "banner dismissal restores normal colored status and timer")
     c.iconAnimationTimer?.invalidate()
-    let report: [String: Any] = ["checks": checks, "badgeMeasurements": badgeMeasurements,
+    let report: [String: Any] = ["checks": checks, "badgeMeasurements": badgeMeasurements, "cropMeasurements": cropMeasurements,
         "passed": !checks.contains { $0["passed"] as? Bool == false }]
     try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted,.sortedKeys]).write(to: URL(fileURLWithPath: directory + "/report.json"))
     if checks.contains(where: { $0["passed"] as? Bool == false }) { exit(1) }
