@@ -8,8 +8,8 @@ const { hasSessionIndexEntry, latestThreadName } = require("./lib/session-index"
 const { resolveSessionSurface } = require("./lib/session-surface");
 const { shouldSuppressSession } = require("./lib/session-visibility");
 const { readTaskRecord, readClaudeInterruption } = require("./lib/task-record");
-const { adaptClaudeHook, claudeSessionId, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
-const { readClaudeDesktopSession } = require("./lib/claude-session-metadata");
+const { claudeSessionId, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
+const { adaptDesktopHook } = require("./lib/claude-hook-source");
 const { readSessionMeta } = require("./lib/transcript-session");
 const { turnDispatchFor } = require("./lib/codex-dispatch-rules");
 const { activityForEvent } = require("./lib/session-activity-rules");
@@ -75,8 +75,7 @@ function run() {
   }
 
   if (provider === "claude") {
-    const adapted = adaptClaudeHook(event, payload, process.env, readPrevious(sessionIdFor(payload)),
-      readClaudeDesktopSession(process.env.CLAUDE_CODE_HOST_SESSION_ID));
+    const adapted = adaptDesktopHook(event, payload, process.env, readPrevious(sessionIdFor(payload)));
     if (!adapted) process.exit(0);
     const { writeStateForEvent, withClaudeSessionLock } = require("./agent-status-writer");
     if (adapted.event === "PostCompact") {
@@ -95,8 +94,7 @@ function writeLifecycleState(payload) {
   const prev = readPrevious(sessionId);
   if (!["codex", "claude"].includes(provider)) process.exit(0);
   if (provider === "claude") {
-    const adapted = adaptClaudeHook(event, payload, process.env, prev,
-      readClaudeDesktopSession(process.env.CLAUDE_CODE_HOST_SESSION_ID));
+    const adapted = adaptDesktopHook(event, payload, process.env, prev);
     if (!adapted) process.exit(0);
     payload = adapted.payload;
   }
@@ -115,7 +113,8 @@ function writeLifecycleState(payload) {
   if (event === "SessionStart") {
     const now = Date.now() / 1000;
     const pid = Number(process.ppid || 0);
-    const surface = resolveSessionSurface(payload, {}, process.env, { pid, sessionId });
+    const surface = provider === "claude" ? claudeSessionFields(payload, prev, process.env)
+      : resolveSessionSurface(payload, {}, process.env, { pid, sessionId });
     const afterCompaction = payload.source === "compact" || prev.state === "compacting";
     const taskRecord = (provider === "claude" ? null : readTaskRecord(transcriptPath, "", null, true)) ||
       (afterCompaction ? prev.taskRecord : null);
@@ -177,7 +176,8 @@ function writeLifecycleState(payload) {
     if (prev.sessionId) {
       const now = Date.now() / 1000;
       const pid = Number(prev.pid || process.ppid || 0);
-      const surface = resolveSessionSurface(payload, prev, process.env, { pid, sessionId });
+      const surface = provider === "claude" ? claudeSessionFields(payload, prev, process.env)
+        : resolveSessionSurface(payload, prev, process.env, { pid, sessionId });
       let taskRecord = provider === "claude" ? prev.taskRecord || null : readTaskRecord(
         transcriptPath, prev.statusFacts?.main?.turnId || prev.turnId || "", prev.taskRecord, true
       );

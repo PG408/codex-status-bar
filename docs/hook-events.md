@@ -94,14 +94,31 @@ The same two writers accept `--provider claude`. The pure adapter in
 `scripts/lib/claude-hook-adapter.js` uses the observed contract in
 [Claude Code Desktop Hook Probe](claude-code-hook-probe.md).
 
-The writer accepts an event only when `CLAUDE_CODE_ENTRYPOINT=claude-desktop`
-and `CLAUDE_CODE_HOST_SESSION_ID=local_<uuid>` are present, and the input
-`session_id` matches the host metadata's `cliSessionId`. Environment inheritance
-alone is insufficient: nested CLI processes are ignored without touching the
-parent's state file. Metadata is reread on every event, so a temporarily missing
-or outdated CLI id can recover on later hooks. Terminal CLI and SDK hooks exit
-without writing or launching the app. Claude does not use the Codex
-session index or Codex transcript task records.
+The writer requires `CLAUDE_CODE_ENTRYPOINT=claude-desktop` and
+`CLAUDE_CODE_HOST_SESSION_ID=local_<uuid>`. If desktop metadata already supplies
+`cliSessionId`, the input `session_id` must match it; process ancestry cannot
+override a mismatch and no ancestry `ps` call is made.
+
+New desktop sessions may omit `cliSessionId` throughout their first turn.
+While the file or field is missing, both writers use `claude-hook-source.js` to
+read up to 12 ancestors with `ps` (PPID and executable path). The pure adapter
+finds the nearest `claude` CLI, through any intervening sh/zsh, and accepts only
+when its immediate parent is `Claude.app/Contents/Helpers/disclaimer`.
+Nested CLI processes under a shell, node or codex are rejected even if a more
+distant ancestor belongs to the desktop app. Read failure, incomplete chains
+and the depth limit fail closed. Ancestry is cached only for the current hook
+process, avoiding repeated queries by its lifecycle/status checks.
+
+Metadata is reread on every event. Once its CLI ID arrives, matching takes over.
+The first turn already writes the canonical host file and `cliSessionId`, so
+metadata arrival neither creates a second row nor invokes legacy migration or
+replays completion. Environment inheritance alone is insufficient. Terminal CLI
+and SDK hooks exit without writing or launching the app. Claude does not use
+the Codex session index or Codex transcript task records.
+
+`node scripts/verify-claude-first-turn-e2e.js` uses temporary HOME directories,
+temporary executable paths and real `ps` reads to replay direct desktop ancestry,
+nested processes, first completion, metadata arrival and canonical migration.
 
 | Claude event | Shared writer behavior |
 |---|---|

@@ -1,4 +1,6 @@
 const CLAUDE_BUNDLE_ID = "com.anthropic.claudefordesktop";
+const path = require("path");
+const MAX_PROCESS_DEPTH = 12;
 const INTERRUPTIONS = new Set([
   "[Request interrupted by user]",
   "[Request interrupted by user for tool use]",
@@ -9,17 +11,44 @@ function providerFromArgs(argv = process.argv) {
   return index < 0 ? "codex" : argv[index + 1] || "unknown";
 }
 
-// 仅依据显式桌面环境接收事件，不从终端环境或 payload 推断来源。
+// 桌面 host ID 是会话身份；是否接受事件由元数据和进程规则判断。
 function claudeSessionId(payload, env) {
   return env.CLAUDE_CODE_HOST_SESSION_ID?.toLowerCase() || payload.session_id || payload.sessionId || "";
 }
 
-function adaptClaudeHook(event, payload, env, previous = {}, desktopSession = null) {
+function hasDesktopCLIId(desktopSession) {
+  return desktopSession?.cliSessionId != null && desktopSession.cliSessionId !== "";
+}
+
+function isClaudeCLIProcess(process) {
+  return typeof process?.executable === "string" && path.basename(process.executable) === "claude";
+}
+
+// 从钩子一侧向上，仅检查最近的 CLI。嵌套 CLI 不能借用更远的桌面祖先进程。
+function isDirectDesktopCLI(processChain) {
+  if (!Array.isArray(processChain)) return false;
+  const seen = new Set();
+  for (let index = 0; index < Math.min(processChain.length, MAX_PROCESS_DEPTH); index++) {
+    const current = processChain[index];
+    if (!Number.isInteger(current?.pid) || current.pid <= 0 || seen.has(current.pid) ||
+        !Number.isInteger(current.ppid) || current.ppid <= 0) return false;
+    seen.add(current.pid);
+    if (index > 0 && processChain[index - 1].ppid !== current.pid) return false;
+    if (!isClaudeCLIProcess(current)) continue;
+    const parent = processChain[index + 1];
+    return index + 1 < MAX_PROCESS_DEPTH && Number.isInteger(parent?.pid) && parent.pid === current.ppid &&
+      !seen.has(parent.pid) && typeof parent.executable === "string" && path.isAbsolute(parent.executable) &&
+      /\/Claude\.app\/Contents\/Helpers\/disclaimer$/.test(path.normalize(parent.executable));
+  }
+  return false;
+}
+
+function adaptClaudeHook(event, payload, env, previous = {}, desktopSession = null, processChain = []) {
   const hostSessionId = env.CLAUDE_CODE_HOST_SESSION_ID || "";
   if (env.CLAUDE_CODE_ENTRYPOINT !== "claude-desktop" ||
       !/^local_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(hostSessionId) ||
       typeof payload.session_id !== "string" || !payload.session_id.trim() ||
-      desktopSession?.cliSessionId !== payload.session_id) return null;
+      (hasDesktopCLIId(desktopSession) ? desktopSession.cliSessionId !== payload.session_id : !isDirectDesktopCLI(processChain))) return null;
   if (["PreToolUse", "PostToolUse", "PostToolUseFailure"].includes(event) &&
       String(payload.tool_name || "").startsWith("mcp__ccd_turn__")) return null;
   if (event === "Notification" ||
@@ -77,4 +106,5 @@ function claudeTranscriptSignal(object) {
     turnId: object.promptId || object.turnPromptId || "" };
 }
 
-module.exports = { adaptClaudeHook, claudeSessionId, claudeSessionFields, claudeTranscriptSignal, providerFromArgs };
+module.exports = { adaptClaudeHook, claudeSessionId, claudeSessionFields, claudeTranscriptSignal, providerFromArgs,
+  hasDesktopCLIId, isClaudeCLIProcess, isDirectDesktopCLI, MAX_PROCESS_DEPTH };

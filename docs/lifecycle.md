@@ -114,7 +114,12 @@ cannot keep a Claude task active. Task timing starts at `UserPromptSubmit`
 and survives `PreCompact` followed by `SessionStart source: compact`.
 The host id names the state file and `sessionId`; CLI rotation updates only
 `cliSessionId`. Hooks verify this CLI id against desktop metadata on every
-event, rejecting nested processes with inherited desktop environment variables.
+event. Before the field exists, both writers inspect a bounded PPID chain and
+require the nearest claude CLI's immediate parent to be the desktop app's
+`Contents/Helpers/disclaimer`. Hook-side sh/zsh layers are allowed; a nested
+CLI parented by shell/node/codex is rejected. Process inspection is skipped
+when metadata has a CLI ID, and failures reject the event. The first round and
+later metadata-backed events write the same host file.
 Legacy CLI-named files are merged by host and latest `ts`, with unread and
 completion-consumption keys migrated before old files are removed. Cleanup does
 not manufacture completion events; a new running turn still clears unread.

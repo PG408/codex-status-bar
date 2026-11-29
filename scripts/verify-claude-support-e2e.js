@@ -203,12 +203,9 @@ check("CLI rotation reuses one host file and inherited nested environments canno
   assert.deepEqual(files, [`claude-${host}.json`]);
   json(path.join(dir, "host-rotation.json"), { files, state: state() });
 });
-check("missing or stale desktop metadata is retried on later events", () => {
+check("stale desktop metadata is retried on later events", () => {
   const statePath = path.join(env.AGENT_STATUSBAR_DIR, "state.d", `claude-${host}.json`);
   const before = fs.readFileSync(statePath);
-  const metadataPath = path.join(metadataRoot, "account", "org", host + ".json");
-  fs.unlinkSync(metadataPath);
-  installedHook("SessionStart", { session_id: "restored-cli", source: "resume" });
   desktopCLI("parent-b");
   installedHook("UserPromptSubmit", { session_id: "restored-cli", prompt_id: "restore-turn" });
   assert.deepEqual(fs.readFileSync(statePath), before);

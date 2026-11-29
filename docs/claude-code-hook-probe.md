@@ -18,6 +18,22 @@ app (Code tab) sessions only.
   This is an undocumented internal format.
 - `UserPromptSubmit` and `SessionStart` payloads include `session_title`.
 
+## Follow-up Static Process Inspection (2026-11-29)
+
+Read-only `ps -ww -o pid=,ppid=,comm=` on running desktop sessions confirmed:
+
+```text
+Claude.app/Contents/MacOS/Claude
+  → Claude.app/Contents/Helpers/disclaimer
+    → …/claude-code/2.1.330/…/claude.app/Contents/MacOS/claude
+```
+
+New-session metadata can lack `cliSessionId` during the first turn. In that
+window, the nearest CLI's immediate parent is the fallback source evidence.
+Hook-to-CLI sh/zsh layers are supported; the user chose static inspection over
+a new live hook probe. The regression replay uses temporary executable paths
+and real process reads, without changing user hooks or launching Claude.
+
 ## Event sequence by state
 
 | State | Signal |

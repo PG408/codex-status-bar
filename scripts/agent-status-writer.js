@@ -10,8 +10,8 @@ const { resolveSessionSurface } = require("./lib/session-surface");
 const { shouldSuppressSession } = require("./lib/session-visibility");
 const { normalizeHookPayload, readSessionMeta } = require("./lib/transcript-session");
 const { readTaskRecord, readClaudeInterruption } = require("./lib/task-record");
-const { adaptClaudeHook, claudeSessionId, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
-const { readClaudeDesktopSession } = require("./lib/claude-session-metadata");
+const { claudeSessionId, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
+const { adaptDesktopHook } = require("./lib/claude-hook-source");
 const { turnDispatchFor } = require("./lib/codex-dispatch-rules");
 const { activityForEvent } = require("./lib/session-activity-rules");
 
@@ -112,8 +112,7 @@ function sessionIdFor(payload) {
 }
 
 function adaptDesktopEvent(event, payload, previous) {
-  return adaptClaudeHook(event, payload, process.env, previous,
-    readClaudeDesktopSession(process.env.CLAUDE_CODE_HOST_SESSION_ID));
+  return adaptDesktopHook(event, payload, process.env, previous);
 }
 
 function turnIdFor(payload) {
@@ -416,7 +415,8 @@ function stopSubagent(facts, payload) {
 function stateFor(payload, prev, facts, now, transcriptContext = {}, eventName = event, sourceEvent = eventName) {
   const sessionId = sessionIdFor(payload);
   const pid = Number(prev.pid || process.ppid || 0);
-  const surface = resolveSessionSurface(payload, prev, process.env, { pid, sessionId });
+  const surface = provider === "claude" ? claudeSessionFields(payload, prev, process.env)
+    : resolveSessionSurface(payload, prev, process.env, { pid, sessionId });
   const transcript = provider === "claude" && isSubagentPayload(payload) ? prev.transcript || ""
     : typeof payload.transcript_path === "string" ? payload.transcript_path : prev.transcript || "";
   let taskRecord = facts.main.turnId
