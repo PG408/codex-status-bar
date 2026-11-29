@@ -550,7 +550,7 @@ ${functions.map(name => block("    func " + name)).join("\n")}
         check(!SessionStateRules.shouldKeepRunning(codexRunning: false, claudeRunning: false, hasLiveSession: false), "no host or session permits auto exit")
         check(SessionStateRules.isClaudeDesktopApplication(bundleIdentifier: "com.anthropic.claudefordesktop"), "Claude bundle matches")
         check(!SessionStateRules.isClaudeDesktopApplication(bundleIdentifier: "com.openai.codex"), "Codex bundle cannot match Claude")
-        check(SessionStateRules.shouldHideSession(effectiveState: "idle", ts: 100, now: 500, visibilityAfter: 300), "idle hiding uses shared rules")
+        check(SessionStateRules.shouldHideSession(effectiveState: "idle", lastActivityAt: 100, now: 500, visibilityAfter: 300), "idle hiding uses shared rules")
         let report: [String: Any] = ["results": results]
         try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
             .write(to: URL(fileURLWithPath: ${JSON.stringify(path.join(dir, "native.json"))}))

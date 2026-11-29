@@ -148,7 +148,7 @@ fs.writeFileSync(path.join(dir, "Replay.swift"), source);
 const hashes = () => [db, legacyDB].map(file => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex"));
 const before = hashes();
 try {
-  const sources = ["SessionMenuRules", "ThreadMetadataStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "StatusBarTitleRules", "CompletionNoticeRules", "NotificationSoundRules"];
+  const sources = ["SessionStateRules", "TranscriptStateRules", "SessionMenuRules", "ThreadMetadataStore", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "StatusBarTitleRules", "CompletionNoticeRules", "NotificationSoundRules"];
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), path.join(dir, "Replay.swift"), "-o", path.join(dir, "replay")]);
   console.log(run(path.join(dir, "replay"), []));
   assert.deepEqual(hashes(), before, "native metadata reads must not modify SQLite files");

@@ -125,6 +125,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         var startedAt: Double
         var ts: Double
         var lastPromptAt: Double
+        var lastActivityAt: Double
         var attentionRequestedAt: Double
         var visibleUntilMs: Double
         var effectiveState: State
@@ -132,6 +133,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         init(json object: [String: Any], id: String) {
             self.id = id
             self.lastPromptAt = (object["lastPromptAt"] as? NSNumber)?.doubleValue ?? 0
+            self.lastActivityAt = SessionStateRules.activityTimestamp(in: object)
             self.attentionRequestedAt = (object["attentionRequestedAt"] as? NSNumber)?.doubleValue ?? 0
             self.state = State(rawValue: object["state"] as? String ?? "idle") ?? .idle
             self.label = object["label"] as? String ?? ""
@@ -1090,6 +1092,12 @@ final class StatusController: NSObject, NSMenuDelegate {
             } else {
                 session.effectiveState = derivedState
             }
+            if SessionStateRules.shouldReadTerminalActivity(state: session.state.rawValue, effectiveState: session.effectiveState.rawValue),
+               let tail = transcriptTail(ofFileAt: session.transcript) {
+                let terminal = TranscriptStateRules.terminalSnapshot(in: tail, after: session.ts,
+                    provider: session.provider, turnId: session.mainTurnId)
+                session.lastActivityAt = SessionStateRules.activityTimestamp(previous: session.lastActivityAt, terminal: terminal)
+            }
             sessions[id] = session
         }
     }
@@ -1156,7 +1164,7 @@ final class StatusController: NSObject, NSMenuDelegate {
             }
             return !SessionStateRules.shouldHideSession(
                 effectiveState: session.effectiveState.rawValue,
-                ts: session.ts,
+                lastActivityAt: session.lastActivityAt,
                 now: now,
                 visibilityAfter: hideIdleAfter
             )
@@ -1503,9 +1511,15 @@ final class StatusController: NSObject, NSMenuDelegate {
               (object["ts"] as? NSNumber)?.doubleValue == session.ts,
               var facts = object["statusFacts"] as? [String: Any],
               let main = facts["main"] as? [String: Any], main["turnId"] as? String == session.mainTurnId,
-              let tools = facts["runningMainTools"] as? [String: Any], !tools.isEmpty else { return }
+              let tools = facts["runningMainTools"] as? [String: Any] else { return }
+        let terminal = TranscriptStateRules.terminalSnapshot(in: transcriptTail(ofFileAt: session.transcript) ?? "",
+            after: session.ts, provider: "claude", turnId: session.mainTurnId)
+        let previousActivity = SessionStateRules.activityTimestamp(in: object)
+        let activity = SessionStateRules.activityTimestamp(previous: previousActivity, terminal: terminal)
+        guard !tools.isEmpty || activity > previousActivity else { return }
         facts["runningMainTools"] = [:] as [String: Any]
         object["statusFacts"] = facts
+        object["lastActivityAt"] = activity
         guard let output = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys]),
               (try? output.write(to: URL(fileURLWithPath: path), options: .atomic)) != nil else { return }
         if let attrs = try? FileManager.default.attributesOfItem(atPath: path),

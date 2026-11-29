@@ -278,7 +278,27 @@ light/dark selected-row screenshots are saved under `.tmp/completion-notices-e2e
 - 24 hours
 - 7 days
 
-This setting controls how long resting sessions remain visible in the menu. Session state files are retained independently for 7 days. Increasing the visibility window immediately restores retained sessions whose timestamps fall within the newly selected duration. When every retained session exceeds the selected duration, the Sessions section shows no active Codex sessions.
+This setting hides resting (`idle`, `done`, `waiting`) sessions after the selected
+duration since `lastActivityAt`. A Prompt starts activity; completion, failure or
+interruption starts the resting countdown from the end of that work. Running
+and tool events may refresh activity, while permission and input requests always
+remain visible. Both providers follow the same rules.
+
+Opening or resuming a desktop session only refreshes its write timestamp (`ts`).
+`SessionStart`, including compaction recovery, preserves the previous activity
+time and cannot bring an expired resting row back. A resting session with no
+Prompt or activity is hidden until real work begins. Transcript-only completion
+or interruption uses the terminal event's timestamp, not the time it is polled.
+
+Legacy files without `lastActivityAt` use `lastPromptAt`, then `ts` if their shape
+does not indicate an opening-only SessionStart. Lifecycle writes carry this
+inferred time forward before replacing legacy state. An explicit zero activity
+value without a Prompt never falls back to a later write timestamp.
+
+State files are retained independently for 7 days using `ts`. Increasing the
+visibility window restores retained sessions whose activity falls within it.
+Prompt-based ordering, unread records and notices keep their existing rules.
+When no rows qualify, the menu shows `No active agent sessions`.
 
 Side Chat rows use a shorter menu-only rule: after a Side Chat has been resting
 for 5 minutes, it is hidden from the Sessions menu without deleting its state

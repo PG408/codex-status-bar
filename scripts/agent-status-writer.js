@@ -13,6 +13,7 @@ const { readTaskRecord, readClaudeInterruption } = require("./lib/task-record");
 const { adaptClaudeHook, claudeSessionId, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
 const { readClaudeDesktopSession } = require("./lib/claude-session-metadata");
 const { turnDispatchFor } = require("./lib/codex-dispatch-rules");
+const { activityForEvent } = require("./lib/session-activity-rules");
 
 const event = process.argv[2] || "unknown";
 const provider = providerFromArgs();
@@ -412,7 +413,7 @@ function stopSubagent(facts, payload) {
   return { ...facts, subagents };
 }
 
-function stateFor(payload, prev, facts, now, transcriptContext = {}, eventName = event) {
+function stateFor(payload, prev, facts, now, transcriptContext = {}, eventName = event, sourceEvent = eventName) {
   const sessionId = sessionIdFor(payload);
   const pid = Number(prev.pid || process.ppid || 0);
   const surface = resolveSessionSurface(payload, prev, process.env, { pid, sessionId });
@@ -477,6 +478,8 @@ function stateFor(payload, prev, facts, now, transcriptContext = {}, eventName =
     started: true,
     startedAt: visible.startedAt,
     ts: now,
+    lastEvent: sourceEvent,
+    lastActivityAt: activityForEvent({ previous: prev, event: sourceEvent, now, taskRecord }),
     lastPromptAt: eventName === "UserPromptSubmit" && !isSubagentPayload(payload) ? now : Number(prev.lastPromptAt || 0),
     attentionRequestedAt: ["permission", "needs_input"].includes(visible.state)
       ? (prev.state === visible.state && prev.attentionRequestedAt > 0 ? prev.attentionRequestedAt : now) : 0,
@@ -569,7 +572,8 @@ function applyStateForEvent(inputPayload, options = {}) {
     currentFacts,
     timestamp,
     normalized,
-    eventName
+    eventName,
+    options.event || event
   );
 
   switch (eventName) {

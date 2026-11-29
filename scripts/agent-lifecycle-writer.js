@@ -12,6 +12,7 @@ const { adaptClaudeHook, claudeSessionId, claudeSessionFields, providerFromArgs 
 const { readClaudeDesktopSession } = require("./lib/claude-session-metadata");
 const { readSessionMeta } = require("./lib/transcript-session");
 const { turnDispatchFor } = require("./lib/codex-dispatch-rules");
+const { activityForEvent } = require("./lib/session-activity-rules");
 
 const event = process.argv[2] || "unknown";
 const provider = providerFromArgs();
@@ -154,6 +155,8 @@ function writeLifecycleState(payload) {
       started: restoring,
       startedAt: restoring && !needsInput ? main.startedAt : 0,
       ts: now,
+      lastEvent: event,
+      lastActivityAt: activityForEvent({ previous: prev, event, now, taskRecord }),
       lastPromptAt: Number(prev.lastPromptAt || 0),
       attentionRequestedAt: needsInput ? Number(prev.attentionRequestedAt || 0) : 0,
       taskRecord,
@@ -200,6 +203,8 @@ function writeLifecycleState(payload) {
         started: false,
         startedAt: 0,
         ts: now,
+        lastEvent: event,
+        lastActivityAt: activityForEvent({ previous: prev, event, now, taskRecord }),
         taskRecord,
         turnDispatch: turnDispatchFor({ provider, event,
           turnId: taskRecord?.turnId || prev.statusFacts?.main?.turnId || prev.turnId, previous: prev,

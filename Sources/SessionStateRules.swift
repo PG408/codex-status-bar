@@ -135,11 +135,41 @@ enum SessionStateRules {
 
     static func shouldHideSession(
         effectiveState: String,
-        ts: Double,
+        lastActivityAt: Double,
         now: Double,
         visibilityAfter: TimeInterval
     ) -> Bool {
         let isResting = ["idle", "done", "waiting"].contains(effectiveState)
-        return visibilityAfter > 0 && isResting && now - ts > visibilityAfter
+        guard isResting else { return false }
+        guard lastActivityAt.isFinite, lastActivityAt > 0 else { return true }
+        return visibilityAfter > 0 && now - lastActivityAt > visibilityAfter
+    }
+
+    static func activityTimestamp(in object: [String: Any]) -> Double {
+        func positive(_ key: String) -> Double {
+            guard let value = (object[key] as? NSNumber)?.doubleValue, value.isFinite, value > 0 else { return 0 }
+            return value
+        }
+        if positive("lastActivityAt") > 0 { return positive("lastActivityAt") }
+        if positive("lastPromptAt") > 0 { return positive("lastPromptAt") }
+        let openingOnly: Bool
+        if let event = object["lastEvent"] as? String, !event.isEmpty {
+            openingOnly = event == "SessionStart" && object["started"] as? Bool != true
+        } else {
+            openingOnly = object["state"] as? String == "idle" && object["started"] as? Bool == false &&
+                (object["turnId"] as? String ?? "").isEmpty && object["statusFacts"] as? [String: Any] == nil && positive("startedAt") == 0
+        }
+        if object["lastActivityAt"] != nil || openingOnly { return 0 }
+        return positive("ts")
+    }
+
+    static func activityTimestamp(previous: Double, terminal: TranscriptTurnSnapshot) -> Double {
+        guard [.completed, .interrupted].contains(terminal.state), terminal.timestamp.isFinite else { return previous }
+        return max(previous, terminal.timestamp)
+    }
+
+    static func shouldReadTerminalActivity(state: String, effectiveState: String) -> Bool {
+        ["idle", "done"].contains(effectiveState) &&
+            ["thinking", "tool", "compacting", "permission", "needs_input", "waiting"].contains(state)
     }
 }

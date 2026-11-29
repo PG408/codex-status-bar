@@ -338,28 +338,28 @@ struct VerifyStateRules {
         let fortyMinutesAgo = visibilityNow - 40 * 60
         assertBool(SessionStateRules.shouldHideSession(
             effectiveState: "done",
-            ts: fortyMinutesAgo,
+            lastActivityAt: fortyMinutesAgo,
             now: visibilityNow,
             visibilityAfter: 30 * 60
         ), true, "forty-minute resting session is hidden by thirty-minute visibility")
 
         assertBool(SessionStateRules.shouldHideSession(
             effectiveState: "done",
-            ts: fortyMinutesAgo,
+            lastActivityAt: fortyMinutesAgo,
             now: visibilityNow,
             visibilityAfter: 60 * 60
         ), false, "increasing visibility to one hour restores the session")
 
         assertBool(SessionStateRules.shouldHideSession(
             effectiveState: "done",
-            ts: fortyMinutesAgo,
+            lastActivityAt: fortyMinutesAgo,
             now: visibilityNow,
             visibilityAfter: 24 * 60 * 60
         ), false, "increasing visibility to twenty-four hours restores the session")
 
         assertBool(SessionStateRules.shouldHideSession(
             effectiveState: "thinking",
-            ts: visibilityNow - 2 * 24 * 60 * 60,
+            lastActivityAt: visibilityNow - 2 * 24 * 60 * 60,
             now: visibilityNow,
             visibilityAfter: 30 * 60
         ), false, "active session is not hidden by resting visibility")

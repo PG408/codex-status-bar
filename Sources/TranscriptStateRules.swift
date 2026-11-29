@@ -24,11 +24,21 @@ enum TranscriptStateRules {
     static func terminalState(
         in text: String, after stateTimestamp: Double, provider: String = "codex", turnId: String = ""
     ) -> TranscriptTerminalState {
+        switch terminalSnapshot(in: text, after: stateTimestamp, provider: provider, turnId: turnId).state {
+        case .completed: return .completed
+        case .interrupted: return .interrupted
+        default: return .none
+        }
+    }
+
+    static func terminalSnapshot(
+        in text: String, after stateTimestamp: Double, provider: String = "codex", turnId: String = ""
+    ) -> TranscriptTurnSnapshot {
         if provider == "claude" {
-            return claudeTerminalState(in: text, after: stateTimestamp, turnId: turnId)
+            return claudeTerminalSnapshot(in: text, after: stateTimestamp, turnId: turnId)
         }
         var latestTimestamp = stateTimestamp
-        var latestState = TranscriptTerminalState.none
+        var latestState = TranscriptTurnState.unknown
 
         for line in text.split(separator: "\n") {
             guard let data = String(line).data(using: .utf8),
@@ -49,18 +59,18 @@ enum TranscriptStateRules {
             case "turn_aborted":
                 latestState = .interrupted
             default:
-                latestState = .none
+                latestState = .running
             }
         }
 
-        return latestState
+        return TranscriptTurnSnapshot(state: latestState, timestamp: latestTimestamp)
     }
 
-    private static func claudeTerminalState(
+    private static func claudeTerminalSnapshot(
         in text: String, after stateTimestamp: Double, turnId: String
-    ) -> TranscriptTerminalState {
+    ) -> TranscriptTurnSnapshot {
         var latestTimestamp = stateTimestamp
-        var latestState = TranscriptTerminalState.none
+        var latestState = TranscriptTurnState.unknown
         let markers: Set<String> = [
             "[Request interrupted by user]", "[Request interrupted by user for tool use]",
         ]
@@ -90,9 +100,9 @@ enum TranscriptStateRules {
             let normalized = content.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !normalized.isEmpty else { continue }
             latestTimestamp = timestamp
-            latestState = markers.contains(normalized) ? .interrupted : .none
+            latestState = markers.contains(normalized) ? .interrupted : .running
         }
-        return latestState
+        return TranscriptTurnSnapshot(state: latestState, timestamp: latestTimestamp)
     }
 
     static func turnState(in text: String) -> TranscriptTurnState {

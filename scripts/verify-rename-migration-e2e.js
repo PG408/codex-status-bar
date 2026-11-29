@@ -211,7 +211,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
         for file in try FileManager.default.contentsOfDirectory(atPath: newStates).sorted() where file.hasSuffix(".json") {
             let object = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: newStates + "/" + file))) as! [String: Any]
             if !SessionStateRules.shouldHideSession(effectiveState: object["state"] as! String,
-                ts: (object["ts"] as! NSNumber).doubleValue, now: ${now}, visibilityAfter: 3600) { objects.append(object) }
+                lastActivityAt: SessionStateRules.activityTimestamp(in: object), now: ${now}, visibilityAfter: 3600) { objects.append(object) }
         }
         let snapshots = objects.map { MenuSessionSnapshot(id: $0["sessionId"] as! String, project: $0["project"] as? String ?? "", state: $0["state"] as! String) }
         let sections = SessionMenuRules.sections(snapshots)
