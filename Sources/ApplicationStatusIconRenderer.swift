@@ -24,7 +24,7 @@ enum ApplicationStatusIconRenderer {
     static let gapWidth: CGFloat = 1
 
     static func image(source: NSImage?, provider: String, tone: SessionRowStatus.Tone,
-                      opacity: Double = 1) -> NSImage {
+                      opacity: Double = 1, foreground: NSColor? = nil) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             // clear 仅擦除图标这一层，不能把菜单栏或截图的父背景一并擦掉。
@@ -34,7 +34,15 @@ enum ApplicationStatusIconRenderer {
             let iconRect = ApplicationIconGeometryRules.iconRect(sourceSize: source?.size)
             let badgeRect = ApplicationIconGeometryRules.badgeRect(iconRect: iconRect)
             if let source {
+                context.saveGState()
+                context.beginTransparencyLayer(auxiliaryInfo: nil)
                 source.draw(in: iconRect, from: .zero, operation: .sourceOver, fraction: 1)
+                if let foreground {
+                    foreground.setFill()
+                    NSRect(x: 0, y: 0, width: 18, height: 18).fill(using: .sourceIn)
+                }
+                context.endTransparencyLayer()
+                context.restoreGState()
             } else {
                 let attributes: [NSAttributedString.Key: Any] = [
                     .font: NSFont.monospacedSystemFont(ofSize: 10, weight: .semibold), .foregroundColor: NSColor.labelColor,

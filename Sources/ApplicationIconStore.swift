@@ -5,13 +5,27 @@ final class ApplicationIconStore {
     private var unavailable: Set<String> = []
     private var menuBarImages: [String: NSImage] = [:]
     private(set) var menuBarSourceBounds: [String: NSRect] = [:]
+    private var templates: [String: NSImage] = [:]
+    private var unavailableTemplates: Set<String> = []
+    private(set) var templateSourceBounds: [String: NSRect] = [:]
     private let load: (String) -> NSImage?
+    private let loadTemplate: (StatusBarIconRules.TemplateResource) -> NSImage?
 
     init(load: @escaping (String) -> NSImage? = { bundleId in
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return nil }
         return NSWorkspace.shared.icon(forFile: url.path).copy() as? NSImage
+    }, loadTemplate: @escaping (StatusBarIconRules.TemplateResource) -> NSImage? = { resource in
+        for bundleId in [resource.bundleId] + resource.fallbackBundleIds {
+            guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { continue }
+            let resources = app.appendingPathComponent("Contents/Resources", isDirectory: true)
+            for filename in resource.filenames {
+                if let image = NSImage(contentsOf: resources.appendingPathComponent(filename)), image.isValid { return image }
+            }
+        }
+        return nil
     }) {
         self.load = load
+        self.loadTemplate = loadTemplate
     }
 
     func image(provider: String) -> NSImage? {
@@ -33,19 +47,9 @@ final class ApplicationIconStore {
         guard let source = image(provider: provider) else { return nil }
         var bounds: NSRect
         let result: NSImage
-        if let raster = Self.raster(source), let data = raster.data {
-            let bytes = data.assumingMemoryBound(to: UInt8.self)
-            bounds = ApplicationIconGeometryRules.alphaBounds(width: raster.width, height: raster.height) { x, y in
-                bytes[y * raster.bytesPerRow + x * 4 + 3]
-            } ?? ApplicationIconGeometryRules.fallbackBounds
-            let crop = NSRect(x: bounds.minX * CGFloat(raster.width), y: bounds.minY * CGFloat(raster.height),
-                width: bounds.width * CGFloat(raster.width), height: bounds.height * CGFloat(raster.height)).integral
-            if let image = raster.makeImage()?.cropping(to: crop) {
-                result = NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
-            } else {
-                bounds = ApplicationIconGeometryRules.fallbackBounds
-                result = Self.fallbackImage(source)
-            }
+        if let cropped = Self.cropped(source) {
+            bounds = cropped.bounds
+            result = cropped.image
         } else {
             bounds = ApplicationIconGeometryRules.fallbackBounds
             result = Self.fallbackImage(source)
@@ -54,6 +58,32 @@ final class ApplicationIconStore {
         menuBarSourceBounds[bundleId] = bounds
         menuBarImages[bundleId] = result
         return result
+    }
+
+    func menuBarTemplateImage(provider: String) -> NSImage? {
+        let resource = StatusBarIconRules.templateResource(provider: provider)
+        if let image = templates[resource.bundleId] { return image }
+        guard !unavailableTemplates.contains(resource.bundleId),
+              let source = loadTemplate(resource), let cropped = Self.cropped(source) else {
+            unavailableTemplates.insert(resource.bundleId)
+            return nil
+        }
+        cropped.image.isTemplate = false
+        templateSourceBounds[resource.bundleId] = cropped.bounds
+        templates[resource.bundleId] = cropped.image
+        return cropped.image
+    }
+
+    private static func cropped(_ source: NSImage) -> (image: NSImage, bounds: NSRect)? {
+        guard let raster = raster(source), let data = raster.data else { return nil }
+        let bytes = data.assumingMemoryBound(to: UInt8.self)
+        guard let bounds = ApplicationIconGeometryRules.alphaBounds(width: raster.width, height: raster.height, alphaAt: { x, y in
+            bytes[y * raster.bytesPerRow + x * 4 + 3]
+        }) else { return nil }
+        let rect = NSRect(x: bounds.minX * CGFloat(raster.width), y: bounds.minY * CGFloat(raster.height),
+            width: bounds.width * CGFloat(raster.width), height: bounds.height * CGFloat(raster.height)).integral
+        guard let image = raster.makeImage()?.cropping(to: rect) else { return nil }
+        return (NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height)), bounds)
     }
 
     private static func raster(_ image: NSImage) -> CGContext? {

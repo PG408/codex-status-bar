@@ -15,6 +15,30 @@ struct MenuSessionSection: Equatable {
     let ids: [String]
 }
 
+struct MenuSummaryTag: Equatable {
+    let text: String
+    let tone: SessionRowStatus.Tone
+}
+
+struct MenuRowMeasurement {
+    let title: CGFloat
+    var accessories: CGFloat = 0
+}
+
+struct MenuGroupMeasurement {
+    let title: CGFloat
+    let count: CGFloat
+}
+
+struct MenuWidthMeasurements {
+    var rows: [MenuRowMeasurement] = []
+    var groups: [MenuGroupMeasurement] = []
+    var summaryTags: [CGFloat] = []
+    var timeColumn: CGFloat = 0
+    var heading: CGFloat = 0
+    var nativeItems: CGFloat = 0
+}
+
 struct SessionRowStatus: Equatable {
     enum Tone: String { case red, orange, blue, green, none }
     enum Kind: String { case running = "Running", needsAuth = "Needs auth", needsInput = "Needs input", done = "Done", idle = "Idle" }
@@ -32,6 +56,30 @@ struct SessionRowStatus: Equatable {
 }
 
 enum SessionMenuRules {
+    static let minimumMenuWidth: CGFloat = 260
+    static let rowTitleInset: CGFloat = 46
+    static let rowTimeGap: CGFloat = 24
+    static let rowRightInset: CGFloat = 12
+
+    static func menuWidth(_ measured: MenuWidthMeasurements, screenVisibleWidth: CGFloat) -> CGFloat {
+        let screenLimit = screenVisibleWidth.isFinite && screenVisibleWidth > 0 ? screenVisibleWidth * 0.4 : 560
+        let maximum = max(minimumMenuWidth, floor(min(560, screenLimit)))
+        let rows = measured.rows.map { rowTitleInset + $0.title + $0.accessories + rowTimeGap + measured.timeColumn + rowRightInset }
+        let groups = measured.groups.map { 22 + $0.title + 12 + $0.count + 14 }
+        let summary = 22 + measured.summaryTags.reduce(0, +) + CGFloat(max(0, measured.summaryTags.count - 1)) * 6 + 14
+        let required = (rows + groups + [summary, measured.heading, measured.nativeItems]).filter { $0.isFinite && $0 >= 0 }.max() ?? 0
+        return min(maximum, max(minimumMenuWidth, ceil(required)))
+    }
+
+    static func relativeTime(lastActivityAt: Double, timestamp: Double, now: Double) -> String {
+        let activity = lastActivityAt.isFinite && lastActivityAt > 0 ? lastActivityAt : timestamp
+        guard activity.isFinite, activity > 0, now.isFinite else { return "now" }
+        let seconds = max(0, now - activity)
+        if seconds < 60 { return "now" }
+        if seconds < 3600 { return "\(Int(seconds / 60))m" }
+        if seconds < 86400 { return "\(Int(seconds / 3600))h" }
+        return "\(Int(seconds / 86400))d"
+    }
     static func promptTime(_ lastPromptAt: Double, timestamp: Double) -> Double {
         lastPromptAt.isFinite && lastPromptAt > 0 ? lastPromptAt : (timestamp.isFinite ? timestamp : 0)
     }
@@ -64,14 +112,16 @@ enum SessionMenuRules {
     }
 
     static func summary(_ sessions: [MenuSessionSnapshot]) -> String {
+        summaryTags(sessions).map(\.text).joined(separator: " · ")
+    }
+
+    static func summaryTags(_ sessions: [MenuSessionSnapshot]) -> [MenuSummaryTag] {
         let states = sessions.map { status(state: $0.state, unread: $0.unread).kind }
-        let attention = states.filter { [.needsAuth, .needsInput].contains($0) }.count
-        let running = states.filter { $0 == .running }.count
-        let unread = states.filter { $0 == .done }.count
-        if attention == 0 && running == 0 && unread == 0 { return "All idle" }
-        return [running > 0 ? "\(running) running" : nil, attention > 0 ? "\(attention) needs you" : nil,
-                unread > 0 ? "\(unread) done" : nil]
-            .compactMap { $0 }.joined(separator: " · ")
+        let tags = [SessionRowStatus.Kind.running, .done, .needsAuth, .needsInput].compactMap { kind -> MenuSummaryTag? in
+            let count = states.filter { $0 == kind }.count
+            return count > 0 ? MenuSummaryTag(text: "\(count) \(kind.rawValue)", tone: SessionRowStatus(kind: kind).tone) : nil
+        }
+        return tags.isEmpty ? [MenuSummaryTag(text: "All idle", tone: .none)] : tags
     }
 
     static func sections(_ sessions: [MenuSessionSnapshot]) -> [MenuSessionSection] {
@@ -119,10 +169,6 @@ enum SessionMenuRules {
     }
 
     static func sourceAbbreviation(provider: String) -> String { provider == "claude" ? "Cl" : "Cx" }
-    static func menuBarIcon(provider: String, style: String = "default", hasPet: Bool = false) -> String {
-        if style == "pet" && hasPet { return "pet" }
-        return "application"
-    }
     static func surfaceTag(provider: String, desktop: Bool, cli: Bool) -> String {
         provider == "claude" || desktop || !cli ? "" : "CLI"
     }

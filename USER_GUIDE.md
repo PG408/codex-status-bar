@@ -29,14 +29,13 @@ status never changes, open Codex and check:
 
 | Option | Effect |
 |---|---|
-| Show Timer | Shows elapsed time for active work such as thinking, tool use, and compacting. |
-| Show Status Text | Uses the shared Running, Needs auth, Needs input, Done or Idle label, with the existing icon-only layout for resting sessions. |
-| Notification Sounds | Plays a sound for permission requests and completed work. |
-| Hide Idle Sessions | Controls how long resting sessions remain in the Sessions menu. |
-| Appearance | Default follows the lead provider; installed local Codex Pets remain available. |
-| Reveal State Directory | Opens the local status directory in Finder. |
-| Reset Status | Clears local display state records. |
-| About Agent Status Bar | Shows app and version information. |
+| Settings / Menu bar | Timer, Session name and Status text switches. |
+| Settings / Notices | Sounds switch, Show for duration (including Never), and Shortcut recording/clearing. |
+| Settings / List | Hide idle after: 5 min, 15 min, 30 min, 1 hour, 12 hours, 24 hours, 7 days. |
+| Settings footer | Version, State folder (Finder), and Reset (clears local display state). |
+
+Settings is one compact panel. Duration values cycle on click, immediately
+apply and persist. A shortcut conflict appears red as `Unavailable`.
 
 ## Sessions Menu
 
@@ -49,14 +48,17 @@ The Sessions section groups tracked sessions by project. Each row shows:
 - a status dot on the source icon: red for permission, orange for input, blue for running work, green for unread completion; read completions and idle have no dot;
 - a small `CLI` label only for terminal sessions.
 
-The top line counts visible running sessions and sessions needing you, or says
-`All idle`. Permission and input requests appear once in `Needs You`, above
-the project groups. Rows use one line, with long titles truncated before the
-timer. Hover shows the full status in a tooltip.
+The content-sized menu starts with colored labels for visible Running, Done, Needs auth
+and Needs input counts, or gray `All idle`. All rows share project groups, with
+the latest user Prompt first and nested directories merged into visible parent
+groups. Resting and attention rows show relative activity time. Long titles
+truncate before time. Hover shows the full status in a tooltip.
 Unread completions have bold titles and appear in the summary's `done` count.
 They clear on a menu click, a new turn, a supported desktop read signal, or
-after one hour. An eight-second menu bar notice identifies each normal
-completion even when sounds are muted; attention requests take precedence.
+after one hour. A menu bar notice identifies each normal completion even when
+sounds are muted; attention requests take precedence. Notices last one minute
+by default; Never retains the queue until explicit removal and skips one-hour
+cleanup. Application icons always follow the lead provider.
 
 Clicking a Codex row opens its indexed thread through `codex://threads/<sessionId>`.
 Clicking a Claude row opens `claude://claude.ai/epitaxy/<hostSessionId>`.

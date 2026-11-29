@@ -8,6 +8,25 @@ struct StatusBarIconSession {
 
 enum StatusBarIconRules {
     static let animationInterval: Double = 0.2
+    enum Foreground: String { case black, white }
+
+    struct TemplateResource {
+        let bundleId: String
+        let filenames: [String]
+        var fallbackBundleIds: [String] = []
+    }
+
+    static func templateResource(provider: String) -> TemplateResource {
+        provider == "claude"
+            ? TemplateResource(bundleId: "com.anthropic.claudefordesktop",
+                filenames: ["TrayIconTemplate@3x.png", "TrayIconTemplate@2x.png", "TrayIconTemplate.png"])
+            : TemplateResource(bundleId: "com.openai.codex",
+                filenames: ["chatgptTemplate@2x.png", "chatgptTemplate.png"], fallbackBundleIds: ["com.openai.chat"])
+    }
+
+    static func foreground(darkAppearance: Bool, highlighted: Bool) -> Foreground {
+        darkAppearance || highlighted ? .white : .black
+    }
 
     static func provider(leadProvider: String?, sessions: [StatusBarIconSession]) -> String {
         leadProvider ?? sessions.max { $0.timestamp == $1.timestamp ? $0.id < $1.id : $0.timestamp < $1.timestamp }?.provider ?? "codex"
@@ -17,9 +36,7 @@ enum StatusBarIconRules {
         hasVisibleSession ? SessionMenuRules.status(state: state, unread: unread).tone : .none
     }
 
-    static func shouldAnimate(style: String, tone: SessionRowStatus.Tone) -> Bool {
-        style == "default" && tone == .blue
-    }
+    static func shouldAnimate(tone: SessionRowStatus.Tone) -> Bool { tone == .blue }
 
     static func opacity(tone: SessionRowStatus.Tone, frame: Int) -> Double {
         guard tone == .blue else { return 1 }

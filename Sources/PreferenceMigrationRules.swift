@@ -14,8 +14,6 @@ enum PreferenceMigrationRules {
         "showStatusText",
         "playNotificationSounds",
         "hideIdleAfter",
-        "iconStyle",
-        "selectedPetId",
     ]
 
     static func migrationRequired(currentDomain: [String: Any]) -> Bool {
@@ -32,15 +30,11 @@ enum PreferenceMigrationRules {
         for legacyDomain in legacyDomains {
             for key in allowedKeys where currentDomain[key] == nil && valuesToWrite[key] == nil {
                 if let value = legacyDomain[key] {
-                    valuesToWrite[key] = key == "iconStyle" ? normalizedIconStyle(value as? String ?? "default") : value
+                    valuesToWrite[key] = value
                 }
             }
         }
         return PreferenceMigrationPlan(valuesToWrite: valuesToWrite, shouldWriteMarker: true)
-    }
-
-    static func normalizedIconStyle(_ value: String) -> String {
-        value == "codex" ? "default" : value
     }
 
     private static func markerVersion(in domain: [String: Any]) -> Int {

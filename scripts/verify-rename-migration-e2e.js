@@ -101,7 +101,7 @@ check("production native migration and menu rendering use only the temporary HOM
     return appSource.slice(start, position + 1);
   }
   const menuFunctions = ["header(_", "menuSnapshots(_", "addSessionsSection(to", "visibleMenuSessions()", "isDisplayableSession(_", "isSuppressedSession(_",
-    "refreshOpenMenuRows(codexRunning:", "configureSessionRow(_", "sessionName(for", "sessionTimer(for",
+    "refreshOpenMenuRows(codexRunning:", "configureSessionRow(_", "sessionRowTime(_", "sessionName(for", "sessionTimer(for",
     "surfaceTag(for", "isDesktopSession(_", "priority(of", "presentationStartedAt(for", "activateSession(_"];
   const source = `
 import AppKit
@@ -118,6 +118,8 @@ ${block("    struct Session {")}
     var sessionSectionItemCount = 0
     var displayedSections: [MenuSessionSection] = []
     var displayedSummary = ""
+    var sessionMenuWidth: CGFloat = 420
+    var sessionMenuTimeWidth: CGFloat = 74
     var completionNotices = CompletionNoticeState()
     func markCompletionRead(_ id: String) { completionNotices.unread[id] = nil }
     let applicationIcons = ApplicationIconStore(load: { _ in nil })
@@ -191,7 +193,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
         check(preferenceError == nil, "temporary plist store accepted preference migration writes")
         let preferences = readDomain(newDomain)!
         check(preferences["showTimer"] as? Bool == false && preferences["playNotificationSounds"] as? Bool == false, "appearance and behavior preferences migrated")
-        check(preferences["iconStyle"] as? String == "default", "legacy Codex icon preference becomes Default")
+        check(preferences["iconStyle"] == nil, "obsolete icon style is not migrated")
         check(preferences["selectedPetId"] as? String == "new-pet", "current preference wins")
         check(preferences["globalShortcutEnabled"] == nil && !preferences.keys.contains(where: { $0.hasPrefix("NSStatusItem") }), "shortcut and status item placement excluded")
         legacy["showTimer"] = true
@@ -199,7 +201,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
         migratePreferences()
         check(readDomain(newDomain)?["showTimer"] as? Bool == false, "preference migration is idempotent")
         let petPlan = PreferenceMigrationRules.makePlan(legacyDomains: [["iconStyle": "pet", "selectedPetId": "pet"]], currentDomain: [:])
-        check(petPlan.valuesToWrite["iconStyle"] as? String == "pet", "Pet selection is retained")
+        check(petPlan.valuesToWrite.isEmpty, "obsolete Pet preferences are not migrated")
         check(RuntimeEnvironment.dataRoot(home: home, environment: [:]) == home + "/.agent-status-bar", "native default path renamed")
         check(RuntimeEnvironment.value("DIR", environment: ["CODEX_STATUSBAR_DIR": "legacy"]) == "legacy", "native old environment compatible")
         check(RuntimeEnvironment.value("DIR", environment: ["CODEX_STATUSBAR_DIR": "legacy", "AGENT_STATUSBAR_DIR": "new"]) == "new", "native new environment wins")
@@ -215,13 +217,13 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
         }
         let snapshots = objects.map { MenuSessionSnapshot(id: $0["sessionId"] as! String, project: $0["project"] as? String ?? "", state: $0["state"] as! String) }
         let sections = SessionMenuRules.sections(snapshots)
-        check(SessionMenuRules.summary(snapshots) == "2 running · 2 needs you", "summary counts visible migrated sessions")
+        check(SessionMenuRules.summary(snapshots) == "2 Running · 1 Needs auth · 1 Needs input", "summary counts visible migrated sessions")
         check(!sections.contains { $0.title == "Needs You" }, "attention sessions share fixed project sections")
         let orderedIds = sections.flatMap(\\.ids)
         check(orderedIds.count == Set(orderedIds).count && Set(orderedIds) == Set(snapshots.map(\\.id)), "sections contain each visible session exactly once")
         check(SessionMenuRules.summary([]) == "All idle" && SessionMenuRules.summary([MenuSessionSnapshot(id: "rest", project: "", state: "done")]) == "All idle", "empty and resting menus say All idle")
-        check(SessionMenuRules.menuBarIcon(provider: "claude") == "application" && SessionMenuRules.menuBarIcon(provider: "codex") == "application", "Default uses installed application icons for both providers")
-        check(SessionMenuRules.menuBarIcon(provider: "claude", style: "pet", hasPet: true) == "pet", "Pet overrides default provider icon")
+        check(SessionMenuRules.applicationBundleId(provider: "claude") == "com.anthropic.claudefordesktop" &&
+              SessionMenuRules.applicationBundleId(provider: "codex") == "com.openai.codex", "installed application icons remain the only source")
         check(SessionMenuRules.surfaceTag(provider: "codex", desktop: false, cli: false).isEmpty,
               "unknown surfaces do not acquire a CLI label")
         check(SessionMenuRules.surfaceTag(provider: "codex", desktop: false, cli: true) == "CLI",
@@ -233,13 +235,13 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
         })
         controller.addSessionsSection(to: controller.statusMenu)
         controller.statusMenu.addItem(NSMenuItem(title: "Keep options", action: nil, keyEquivalent: ""))
-        check(controller.statusMenu.items.first?.title == "2 running · 2 needs you", "production menu puts summary first")
+        check(controller.displayedSummary == "2 Running · 1 Needs auth · 1 Needs input" && controller.statusMenu.items.first?.view is SessionSummaryView, "production menu puts summary first")
         let rowIds = controller.sessionMenuItems.map(\\.id)
         check(rowIds == SessionMenuRules.sections(controller.menuSnapshots(controller.visibleMenuSessions())).flatMap(\\.ids), "production rows follow prompt-ordered project groups")
         check(rowIds.count == Set(rowIds).count, "production menu does not duplicate pinned rows")
         controller.sessions["permission"]?.effectiveState = .idle
         controller.refreshOpenMenuRows(codexRunning: true)
-        check(controller.statusMenu.items.first?.title == "2 running · 1 needs you", "open menu refresh updates summary and sections")
+        check(controller.displayedSummary == "2 Running · 1 Needs input", "open menu refresh updates summary and sections")
         check(controller.statusMenu.items.last?.title == "Keep options", "live section rebuild preserves option items")
         controller.sessions["claude-input"]?.effectiveState = .done
         controller.refreshOpenMenuRows(codexRunning: true)
@@ -265,15 +267,15 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
         }
         var rowEvidence: [[String: Any]] = []
         for (theme, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
-            let canvas = PreviewCanvas(frame: NSRect(x: 0, y: 0, width: 720, height: CGFloat(previewObjects.count * 24)))
+            let canvas = PreviewCanvas(frame: NSRect(x: 0, y: 0, width: 840, height: CGFloat(previewObjects.count * 24)))
             canvas.appearance = NSAppearance(named: appearanceName)
             for (index, object) in previewObjects.enumerated() {
                 let state = object["state"] as! String, provider = object["provider"] as? String ?? "codex"
                 let status = SessionMenuRules.status(state: state)
                 let timer: String? = ["thinking", "tool", "compacting"].contains(state) ? "12m 34s" : nil
                 for selected in [false, true] {
-                    let row = SessionRowView(id: "row", width: 360)
-                    row.frame.origin = NSPoint(x: selected ? 360 : 0, y: CGFloat(index * 24))
+                    let row = SessionRowView(id: "row", width: 420)
+                    row.frame.origin = NSPoint(x: selected ? 420 : 0, y: CGFloat(index * 24))
                     canvas.addSubview(row)
                     row.configure(name: object["threadName"] as! String, timer: timer, provider: provider,
                         sourceIcon: state == "tool" ? previewIcon : nil, status: status, isCLI: state == "thinking")

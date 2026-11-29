@@ -90,16 +90,16 @@ struct VerifyPreferenceMigration {
         )
         assertBool(plan.shouldWriteMarker, true, "incomplete migration writes marker")
         assertEqual(plan.valuesToWrite["showTimer"] as? Bool, nil, "current timer wins")
-        assertEqual(plan.valuesToWrite["selectedPetId"] as? String, nil, "current pet wins")
+        assertEqual(plan.valuesToWrite["selectedPetId"] as? String, nil, "removed pet setting is excluded")
         assertEqual(plan.valuesToWrite["showStatusText"] as? Bool, false, "newest legacy wins")
         assertEqual(plan.valuesToWrite["playNotificationSounds"] as? Bool, true, "sound migrates")
         assertEqual(plan.valuesToWrite["hideIdleAfter"] as? Double, 3_600.0, "idle timeout migrates")
-        assertEqual(plan.valuesToWrite["iconStyle"] as? String, "pet", "icon style migrates")
+        assertEqual(plan.valuesToWrite["iconStyle"] as? String, nil, "removed icon style is excluded")
         assertNil(plan.valuesToWrite["NSStatusItem Preferred Position main-status-item-v1"], "position excluded")
         assertNil(plan.valuesToWrite["NSStatusItem Visible main-status-item-v1"], "visibility excluded")
         assertNil(plan.valuesToWrite["iconSystem"], "removed icon setting excluded")
         assertNil(plan.valuesToWrite["unknownPreference"], "unknown setting excluded")
-        assertEqual(plan.valuesToWrite.count, 4, "only missing allowlisted settings migrate")
+        assertEqual(plan.valuesToWrite.count, 3, "only missing allowlisted settings migrate")
 
         let completed = PreferenceMigrationRules.makePlan(
             legacyDomains: [newestLegacy],

@@ -31,6 +31,7 @@ struct CompletionNoticeBanner: Equatable {
     let additionalCount: Int
     var kind = "done"
     var completionTurnId = ""
+    var retimedFromNever = false
 
     var label: String {
         let title = StatusBarTitleRules.truncatedName(name)
@@ -67,9 +68,33 @@ struct CompletionReadContext {
 enum CompletionNoticeRules {
     static let unreadLifetime: Double = 3600
     static let bannerLifetime: Double = 60
-    static let durationOptions: [Double] = [10, 30, 60, 180, 300]
+    static let neverDuration: Double = -1
+    static let durationOptions: [Double] = [10, 30, 60, 180, 300, neverDuration]
 
     static func duration(_ value: Double) -> Double { durationOptions.contains(value) ? value : bannerLifetime }
+
+    static func durationTitle(_ value: Double) -> String {
+        let seconds = duration(value)
+        if seconds == neverDuration { return "Never" }
+        return seconds < 60 ? "\(Int(seconds)) seconds" : "\(Int(seconds / 60)) minute\(seconds == 60 ? "" : "s")"
+    }
+
+    static func deadline(duration: Double, now: Double) -> Double {
+        self.duration(duration) == neverDuration ? .infinity : now + self.duration(duration)
+    }
+
+    static func changingDuration(_ state: CompletionNoticeState, to value: Double, now: Double) -> CompletionNoticeState {
+        var result = state
+        guard let banner = state.banner, banner.expiresAt > now else {
+            result.banner = nil
+            return result
+        }
+        result.banner = CompletionNoticeBanner(sessionId: banner.sessionId, provider: banner.provider, name: banner.name,
+            expiresAt: deadline(duration: value, now: now), additionalCount: banner.additionalCount,
+            kind: banner.kind, completionTurnId: banner.completionTurnId,
+            retimedFromNever: duration(value) != neverDuration && (banner.expiresAt.isInfinite || banner.retimedFromNever))
+        return result
+    }
 
     static func unreadIds(_ state: CompletionNoticeState) -> [String] {
         state.unread.keys.sorted {
@@ -101,7 +126,7 @@ enum CompletionNoticeRules {
         if let banner = state.banner, let identity = aliases[banner.sessionId] {
             result.banner = CompletionNoticeBanner(sessionId: identity, provider: banner.provider, name: banner.name,
                 expiresAt: banner.expiresAt, additionalCount: banner.additionalCount, kind: banner.kind,
-                completionTurnId: banner.completionTurnId)
+                completionTurnId: banner.completionTurnId, retimedFromNever: banner.retimedFromNever)
         }
         result.attention = [:]
         for request in state.attention.values {
@@ -129,6 +154,7 @@ enum CompletionNoticeRules {
                        context: CompletionReadContext = CompletionReadContext(), now: Double,
                        duration: Double = bannerLifetime) -> CompletionNoticeState {
         var result = previous
+        let never = self.duration(duration) == neverDuration
         var advance = result.advancePending || (clickedId.map { result.unread[$0] != nil } ?? false)
         result.advancePending = false
         let available = sessions.filter(\.isAvailable)
@@ -155,8 +181,10 @@ enum CompletionNoticeRules {
             }
         }
         result.unread = result.unread.filter { id, unread in
+            // 从 Never 切回有限时长时，当前项先获得完整的新时长；其余项恢复原清理规则。
+            let retimedCurrent = previous.banner?.sessionId == id && previous.banner?.retimedFromNever == true
             guard id != clickedId, unread.completedAt.isFinite, unread.completedAt > 0,
-                  now - unread.completedAt < unreadLifetime else { return false }
+                  never || retimedCurrent || now - unread.completedAt < unreadLifetime else { return false }
             guard let session = byId[id] else { return false }
             guard !session.suppressCompletion else { return false }
             let newTurn = !session.turnId.isEmpty && session.turnId != unread.turnId
@@ -172,7 +200,8 @@ enum CompletionNoticeRules {
             let running = session.map { ["thinking", "tool", "compacting", "subagent"].contains($0.state) } ?? false
             let newTurn = session.map { !banner.completionTurnId.isEmpty && !$0.turnId.isEmpty && $0.turnId != banner.completionTurnId } ?? false
             let suppressed = session.map { $0.suppressCompletion && $0.turnId == banner.completionTurnId } ?? false
-            if banner.sessionId == clickedId || session == nil || suppressed || (!running && !newTurn && result.unread[banner.sessionId] == nil) {
+            let leftQueue = result.unread[banner.sessionId] == nil && (never || (!running && !newTurn))
+            if banner.sessionId == clickedId || session == nil || suppressed || leftQueue {
                 result.banner = nil; advance = true
             } else if banner.expiresAt <= now {
                 result.banner = nil
@@ -180,15 +209,16 @@ enum CompletionNoticeRules {
                 advance = false
             }
         }
-        if result.banner == nil && (advance || !completed.isEmpty),
+        if result.banner == nil && (advance || !completed.isEmpty || never),
            let id = unreadIds(result).first, let session = byId[id] {
             result.banner = CompletionNoticeBanner(sessionId: id, provider: session.provider, name: session.name,
-                expiresAt: now + self.duration(duration), additionalCount: 0, completionTurnId: result.unread[id]?.turnId ?? "")
+                expiresAt: deadline(duration: duration, now: now), additionalCount: 0, completionTurnId: result.unread[id]?.turnId ?? "")
         }
         if let banner = result.banner {
             let count = result.unread.keys.filter { $0 != banner.sessionId }.count
             result.banner = CompletionNoticeBanner(sessionId: banner.sessionId, provider: banner.provider,
-                name: banner.name, expiresAt: banner.expiresAt, additionalCount: count, completionTurnId: banner.completionTurnId)
+                name: banner.name, expiresAt: banner.expiresAt, additionalCount: count, completionTurnId: banner.completionTurnId,
+                retimedFromNever: banner.retimedFromNever)
         }
         return result
     }

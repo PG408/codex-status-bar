@@ -35,15 +35,17 @@ Agent Status Bar is strongly inspired by two reference projects [See acknowledge
 - **Done** - a green dot for a completed, unread session.
 - **Idle** - no dot for idle, read completions or stale waiting sessions.
 
-Everything is controlled from the menu:
+The content-sized menu shows colored session counts and project groups. Running rows
+show elapsed time; other rows show relative activity time. Settings opens one
+compact panel:
 
-- **Show Timer:** toggle the elapsed `1m 1s` clock.
-- **Show Status Text:** choose between icon-only mode and icon + label mode.
-- **Notification Sounds:** toggle permission and completion sounds.
-- **Hide Idle Sessions:** choose how long resting sessions stay in the menu.
-- **Appearance:** `Default` follows the lead provider; installed Codex Pets remain available.
-- **Diagnostics:** reveal local state files or reset local display state.
-- **About Agent Status Bar:** view app and version information.
+- **Menu bar:** Timer, Session name and Status text switches.
+- **Notices:** Sounds, Show for (including Never), and Shortcut recording/clearing.
+- **List:** Hide idle after, from 5 minutes to 7 days.
+- **Footer:** version, State folder and Reset.
+
+Duration values cycle on click and apply immediately. Application icons always
+follow the lead provider.
 
 ## Where it works
 
@@ -147,10 +149,10 @@ process, copies valid state files from `~/.codex/statusbar/state.d/` into
 state files win. Migration errors do not prevent startup and can retry next time.
 
 Allowlisted preferences migrate from `gaobo.gl.codex-status-bar` to
-`gaobo.gl.agent-status-bar`; status item placement is excluded. Old `codex` icon
-preferences become `Default`. The old Codex visibility command and shortcut were
+`gaobo.gl.agent-status-bar`; status item placement and removed icon preferences
+are excluded. Old icon selections are ignored. The old Codex visibility command and shortcut were
 removed; the session shortcut now defaults to `⌃⌥⌘J` and is configurable through
-`Set Shortcut…`. Environment overrides use `AGENT_STATUSBAR_*`, with
+Settings' Shortcut row. Environment overrides use `AGENT_STATUSBAR_*`, with
 `CODEX_STATUSBAR_*` still accepted when the new value is absent. The repository
 directory remains `codex-status-bar`.
 
@@ -189,14 +191,14 @@ Claude desktop records use `claude-local_<uuid>.json` in the same directory.
 The desktop host is the stable identity; CLI ids are recorded separately and
 verified against desktop metadata so nested CLI processes cannot overwrite it.
 The menu combines both providers using the same priorities, timers, sounds and
-Hide Idle Sessions preference. Its top line summarizes visible running and
+Hide idle after preference in Settings. Its top line summarizes visible running and
 attention sessions. All rows share fixed project groups, including nested
 directory merging, and sort by the latest user Prompt time. Each compact row has a source application icon with a status dot,
 title and optional timer. The full status appears in a tooltip; only terminal
 sessions retain a `CLI` label.
-The menu bar Default appearance uses the same full-color source application
+The menu bar uses the same full-color source application
 icon as its menu rows. Shared state dots show attention, running work and unread
-completion; only the dots animate. Codex Pet appearance remains available.
+completion; only the dots animate.
 
 The menu bar app polls those local records, derives the visible state for each
 session, then chooses the lead session for the menu bar. It also reads local

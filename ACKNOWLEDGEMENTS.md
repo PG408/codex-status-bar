@@ -25,8 +25,8 @@ adapted for Codex rather than copied from the reference projects.
 ## Assets
 
 The download button image and early visual structure are adapted from the
-reference projects. Codex pet artwork is not bundled by this project; Pet mode
-reads pets already installed by the local Codex app.
+reference projects. Source application icons are loaded at runtime from the
+installed applications.
 
 ## License Notices
 

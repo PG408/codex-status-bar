@@ -15,22 +15,6 @@ final class StatusController: NSObject, NSMenuDelegate {
         case waiting
     }
 
-    enum IconStyle: String {
-        case `default`
-        case pet
-    }
-
-    struct PetAnimation {
-        let row: Int
-        let frames: Int
-    }
-
-    struct PetInfo {
-        let id: String
-        let displayName: String
-        let spritesheetPath: String
-    }
-
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let statusMenu = NSMenu()
     var defaultStateDir: String { (RuntimeEnvironment.dataRoot() as NSString).appendingPathComponent("state.d") }
@@ -126,6 +110,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         var ts: Double
         var lastPromptAt: Double
         var lastActivityAt: Double
+        var rowActivityAt: Double
         var attentionRequestedAt: Double
         var visibleUntilMs: Double
         var effectiveState: State
@@ -134,6 +119,7 @@ final class StatusController: NSObject, NSMenuDelegate {
             self.id = id
             self.lastPromptAt = (object["lastPromptAt"] as? NSNumber)?.doubleValue ?? 0
             self.lastActivityAt = SessionStateRules.activityTimestamp(in: object)
+            self.rowActivityAt = (object["lastActivityAt"] as? NSNumber)?.doubleValue ?? 0
             self.attentionRequestedAt = (object["attentionRequestedAt"] as? NSNumber)?.doubleValue ?? 0
             self.state = State(rawValue: object["state"] as? String ?? "idle") ?? .idle
             self.label = object["label"] as? String ?? ""
@@ -203,6 +189,10 @@ final class StatusController: NSObject, NSMenuDelegate {
     var lastObservedActiveElapsedSecond: Int?
     var lastObservedMenuSecond: Int?
     var menuIsOpen = false
+    var statusAppearanceObservation: NSKeyValueObservation?
+    var menuLayoutFrozen = false
+    var sessionMenuWidth = SessionMenuRules.minimumMenuWidth
+    var sessionMenuTimeWidth: CGFloat = 74
     var sessionMenuItems: [(item: NSMenuItem, id: String)] = []
     var hideIdleAfter: TimeInterval {
         let stored = UserDefaults.standard.object(forKey: "hideIdleAfter") as? Double ?? 1800
@@ -238,10 +228,6 @@ final class StatusController: NSObject, NSMenuDelegate {
     var shortcutRecorder: ShortcutRecorder?
     lazy var globalHotKeyRegistrar = GlobalHotKeyRegistrar { [weak self] in self?.performSessionShortcut() }
     var playNotificationSounds = true
-    var iconStyle: IconStyle = .default
-    var selectedPetId = ""
-    lazy var pets: [PetInfo] = loadPets()
-    var petImageCache: [String: NSImage] = [:]
     var lastSoundState: State = .idle
     let notificationObservationStartedAt = Date().timeIntervalSince1970
     var completionSoundObserver = CompletionSoundObserver()
@@ -278,11 +264,6 @@ final class StatusController: NSObject, NSMenuDelegate {
         if defaults.object(forKey: "playNotificationSounds") != nil {
             playNotificationSounds = defaults.bool(forKey: "playNotificationSounds")
         }
-        if let rawIconStyle = defaults.string(forKey: "iconStyle"),
-           let savedIconStyle = IconStyle(rawValue: PreferenceMigrationRules.normalizedIconStyle(rawIconStyle)) {
-            iconStyle = savedIconStyle
-        }
-        selectedPetId = defaults.string(forKey: "selectedPetId") ?? ""
 
         statusMenu.delegate = self
         statusItem.menu = statusMenu
@@ -291,6 +272,7 @@ final class StatusController: NSObject, NSMenuDelegate {
             button.imageScaling = .scaleProportionallyDown
             button.toolTip = "Agent Status Bar"
         }
+        installStatusAppearanceObservation()
 
         render(state: .idle, startedAt: 0)
         installStatusItemClickMonitor()
@@ -314,13 +296,27 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
     }
 
+    func installStatusAppearanceObservation() {
+        guard let button = statusItem.button else { return }
+        statusAppearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.applyTitle() }
+        }
+    }
+
     func menuWillOpen(_ menu: NSMenu) {
         menuIsOpen = true
+        applyTitle()
+        RunLoop.main.perform(inModes: [.default, .eventTracking]) { [weak self, weak menu] in
+            guard let self, let menu, self.menuIsOpen else { return }
+            self.reconcileMenuWidth(menu)
+        }
     }
 
     func menuDidClose(_ menu: NSMenu) {
         menuIsOpen = false
+        menuLayoutFrozen = false
         sessionMenuItems.removeAll()
+        DispatchQueue.main.async { [weak self] in self?.applyTitle() }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -333,108 +329,44 @@ final class StatusController: NSObject, NSMenuDelegate {
         let codexRunning = codexDesktopProcessExists()
         refreshEffectiveSessionStates(codexRunning: codexRunning)
 
+        let measuringOpening = !menuLayoutFrozen
+        if measuringOpening {
+            measureMenuLayout(menu)
+            menuLayoutFrozen = true
+        }
+        menu.minimumWidth = sessionMenuWidth
+
         addSessionsSection(to: menu)
 
-        let timerItem = NSMenuItem(title: "Show Timer", action: #selector(toggleTimer), keyEquivalent: "")
-        timerItem.target = self
-        timerItem.state = showTimer ? .on : .off
-        menu.addItem(timerItem)
-
-        let statusTextItem = NSMenuItem(title: "Show Status Text", action: #selector(toggleStatusText), keyEquivalent: "")
-        statusTextItem.target = self
-        statusTextItem.state = showStatusText ? .on : .off
-        menu.addItem(statusTextItem)
-
-        let sessionNameItem = NSMenuItem(title: "Show Session Name", action: #selector(toggleSessionName), keyEquivalent: "")
-        sessionNameItem.target = self
-        sessionNameItem.state = showSessionName ? .on : .off
-        menu.addItem(sessionNameItem)
-
-        let durationItem = NSMenuItem(title: "Completion Notice Duration", action: nil, keyEquivalent: "")
-        let durationMenu = NSMenu()
-        for seconds in CompletionNoticeRules.durationOptions {
-            let title = seconds < 60 ? "\(Int(seconds)) seconds" : "\(Int(seconds / 60)) minute\(seconds == 60 ? "" : "s")"
-            let item = NSMenuItem(title: title, action: #selector(chooseCompletionNoticeDuration(_:)), keyEquivalent: "")
-            item.target = self; item.representedObject = seconds
-            item.state = completionNoticeDuration == seconds ? .on : .off
-            durationMenu.addItem(item)
-        }
-        durationItem.submenu = durationMenu; menu.addItem(durationItem)
-        addShortcutMenu(to: menu)
-
-        let soundsItem = NSMenuItem(title: "Notification Sounds", action: #selector(toggleNotificationSounds), keyEquivalent: "")
-        soundsItem.target = self
-        soundsItem.state = playNotificationSounds ? .on : .off
-        menu.addItem(soundsItem)
-
-        let hideParent = NSMenuItem(title: "Hide Idle Sessions", action: nil, keyEquivalent: "")
-        let hideMenu = NSMenu()
-        for (title, seconds) in [
-            ("5 minutes", 300.0),
-            ("15 minutes", 900.0),
-            ("30 minutes", 1800.0),
-            ("1 hour", 3600.0),
-            ("12 hours", 12 * 3600.0),
-            ("24 hours", 24 * 3600.0),
-            ("7 days", SessionStateRules.sessionRetentionAfter),
-        ] {
-            let item = NSMenuItem(title: title, action: #selector(chooseHideIdle(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = seconds
-            item.state = hideIdleAfter == seconds ? .on : .off
-            hideMenu.addItem(item)
-        }
-        hideParent.submenu = hideMenu
-        menu.addItem(hideParent)
-
-        menu.addItem(.separator())
-
-        let appearanceItem = NSMenuItem(title: "Appearance", action: nil, keyEquivalent: "")
-        let appearanceMenu = NSMenu()
-        let defaultItem = NSMenuItem(title: "Default", action: #selector(useDefaultIconStyle), keyEquivalent: "")
-        defaultItem.target = self
-        defaultItem.state = iconStyle == .default ? .on : .off
-        appearanceMenu.addItem(defaultItem)
-
-        if !pets.isEmpty {
-            appearanceMenu.addItem(.separator())
-            for pet in pets {
-                let item = NSMenuItem(title: pet.displayName, action: #selector(selectPet(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = pet.id
-                item.state = iconStyle == .pet && effectivePet()?.id == pet.id ? .on : .off
-                appearanceMenu.addItem(item)
-            }
-        }
-        appearanceItem.submenu = appearanceMenu
-        menu.addItem(appearanceItem)
-
-        let diagnosticsItem = NSMenuItem(title: "Diagnostics", action: nil, keyEquivalent: "")
-        let diagnosticsMenu = NSMenu()
-        let revealItem = NSMenuItem(title: "Reveal State Directory", action: #selector(revealStateFile), keyEquivalent: "")
-        revealItem.target = self
-        diagnosticsMenu.addItem(revealItem)
-
-        let resetItem = NSMenuItem(title: "Reset Status", action: #selector(resetStatus), keyEquivalent: "")
-        resetItem.target = self
-        diagnosticsMenu.addItem(resetItem)
-        diagnosticsItem.submenu = diagnosticsMenu
-        menu.addItem(diagnosticsItem)
-
-        let aboutItem = NSMenuItem(title: "About Agent Status Bar...", action: #selector(showAbout), keyEquivalent: "")
-        aboutItem.target = self
-        menu.addItem(aboutItem)
-
-        menu.addItem(.separator())
-
+        let settings = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        submenu.autoenablesItems = false
+        let panel = NSMenuItem()
+        panel.view = makeSettingsPanel()
+        submenu.addItem(panel)
+        settings.submenu = submenu
+        menu.addItem(settings)
         let quitItem = NSMenuItem(title: "Quit Agent Status Bar", action: #selector(quit), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
     }
 
+    func reconcileMenuWidth(_ menu: NSMenu) {
+        // NSMenu.size 在重建时可能仍缓存上次打开的宽度；只采用已挂到窗口上的真实内容宽度。
+        guard let actual = menu.items.compactMap(\.view).first?.window?.contentView?.bounds.width else { return }
+        guard actual.isFinite, actual > 0, actual != sessionMenuWidth else { return }
+        sessionMenuWidth = actual
+        menu.minimumWidth = actual
+        for view in menu.items.compactMap(\.view) {
+            view.frame.size.width = actual
+            view.needsLayout = true
+            view.layoutSubtreeIfNeeded()
+        }
+    }
+
     func header(_ title: String) -> NSMenuItem {
         let item = NSMenuItem()
-        item.view = MenuSectionHeaderView(title: title, width: 360)
+        item.view = MenuSectionHeaderView(title: title, width: sessionMenuWidth)
         return item
     }
 
@@ -451,6 +383,54 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
     }
 
+    func menuScreenVisibleWidth() -> CGFloat {
+        (statusItem.button?.window?.screen ?? NSScreen.main)?.visibleFrame.width ?? 1400
+    }
+
+    func nativeMenuItemsWidth(font: NSFont) -> CGFloat {
+        let menu = NSMenu()
+        menu.font = font
+        let settings = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
+        settings.submenu = NSMenu()
+        menu.addItem(settings)
+        menu.addItem(NSMenuItem(title: "Quit Agent Status Bar", action: nil, keyEquivalent: "q"))
+        return menu.size.width
+    }
+
+    func measureMenuLayout(_ menu: NSMenu) {
+        let visible = visibleMenuSessions()
+        let snapshots = menuSnapshots(visible)
+        let titleField = NSTextField(labelWithString: "")
+        titleField.lineBreakMode = .byTruncatingTail
+        var measured = MenuWidthMeasurements()
+        var times = [CompactMenuText.width("now", font: MenuTypography.time)]
+        for session in visible {
+            let running = SessionMenuRules.status(state: session.effectiveState.rawValue).kind == .running
+            let time = sessionRowTime(session) ?? ""
+            times.append(CompactMenuText.width(time, font: MenuTypography.time))
+            if running {
+                times.append(CompactMenuText.width("9:59:59", font: MenuTypography.time))
+                times.append(CompactMenuText.width("599m 59s", font: MenuTypography.time))
+            }
+            titleField.stringValue = sessionName(for: session)
+            titleField.font = MenuTypography.title(unread: completionNotices.unread[session.id] != nil)
+            let attention: CGFloat = SessionMenuRules.attentionSymbol(state: session.effectiveState.rawValue) == nil ? 0 : 20
+            let cli: CGFloat = surfaceTag(for: session) == "CLI" ? 34 : 0
+            measured.rows.append(MenuRowMeasurement(title: SessionRowView.requiredTitleWidth(titleField), accessories: attention + cli))
+        }
+        sessionMenuTimeWidth = ceil(times.max() ?? 0)
+        measured.timeColumn = sessionMenuTimeWidth
+        measured.summaryTags = SessionMenuRules.summaryTags(snapshots).map { CompactMenuText.width($0.text, font: MenuTypography.summary) + 12 }
+        measured.groups = SessionMenuRules.sections(snapshots).map {
+            MenuGroupMeasurement(title: CompactMenuText.width($0.title, font: MenuTypography.group),
+                count: CompactMenuText.width(String($0.ids.count), font: MenuTypography.group))
+        }
+        titleField.stringValue = "Sessions"; titleField.font = MenuTypography.section
+        measured.heading = 22 + titleField.intrinsicContentSize.width + 14
+        measured.nativeItems = nativeMenuItemsWidth(font: menu.font)
+        sessionMenuWidth = SessionMenuRules.menuWidth(measured, screenVisibleWidth: menuScreenVisibleWidth())
+    }
+
     func addSessionsSection(to menu: NSMenu) {
         let visible = visibleMenuSessions()
         let snapshots = menuSnapshots(visible)
@@ -461,7 +441,8 @@ final class StatusController: NSObject, NSMenuDelegate {
             menu.insertItem(item, at: index)
             index += 1
         }
-        let summary = NSMenuItem(title: displayedSummary, action: nil, keyEquivalent: "")
+        let summary = NSMenuItem()
+        summary.view = SessionSummaryView(tags: SessionMenuRules.summaryTags(snapshots), width: sessionMenuWidth)
         summary.isEnabled = false
         insert(summary)
         let byId = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
@@ -475,11 +456,11 @@ final class StatusController: NSObject, NSMenuDelegate {
         for section in displayedSections {
             if !hasSessionsHeading { insert(header("Sessions")); hasSessionsHeading = true }
             let group = NSMenuItem()
-            group.view = SessionGroupHeaderView(title: section.title, count: section.ids.count, width: 360)
+            group.view = SessionGroupHeaderView(title: section.title, count: section.ids.count, width: sessionMenuWidth)
             insert(group)
             for id in section.ids {
                 guard let session = byId[id] else { continue }
-                let row = SessionRowView(id: id, width: 360)
+                let row = SessionRowView(id: id, width: sessionMenuWidth)
                 configureSessionRow(row, session)
                 let item = NSMenuItem()
                 item.view = row
@@ -512,25 +493,61 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     @objc func chooseCompletionNoticeDuration(_ sender: NSMenuItem) {
         guard let seconds = sender.representedObject as? Double else { return }
-        completionNoticeDuration = CompletionNoticeRules.duration(seconds)
+        let duration = CompletionNoticeRules.duration(seconds)
+        guard duration != completionNoticeDuration else { return }
+        let now = Date().timeIntervalSince1970
+        completionNoticeDuration = duration
         UserDefaults.standard.set(completionNoticeDuration, forKey: "completionNoticeDuration")
+        completionNotices = CompletionNoticeRules.changingDuration(completionNotices, to: duration, now: now)
+        updateCompletionNotices(now: now)
+        applyTitle()
+    }
+
+    func settingsPanelState() -> SettingsPanelState {
+        SettingsPanelState(timer: showTimer, sessionName: showSessionName, statusText: showStatusText,
+            sounds: playNotificationSounds, noticeDuration: completionNoticeDuration, hideIdle: hideIdleAfter,
+            shortcut: globalShortcut?.displayText ?? "Off", shortcutAvailable: shortcutRegistered,
+            version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+    }
+
+    func makeSettingsPanel() -> SettingsPanelView {
+        let panel = SettingsPanelView(state: settingsPanelState())
+        panel.onAction = { [weak self, weak panel] action in
+            guard let self else { return }
+            self.performSettingsAction(action)
+            panel?.configure(self.settingsPanelState())
+        }
+        return panel
+    }
+
+    func performSettingsAction(_ action: SettingsPanelAction) {
+        switch action {
+        case .timer: toggleTimer()
+        case .sessionName: toggleSessionName()
+        case .statusText: toggleStatusText()
+        case .sounds: toggleNotificationSounds()
+        case .noticeDuration:
+            let item = NSMenuItem()
+            item.representedObject = SettingsPanelRules.next(completionNoticeDuration, options: SettingsPanelRules.noticeOptions)
+            chooseCompletionNoticeDuration(item)
+        case .hideIdle:
+            let item = NSMenuItem()
+            item.representedObject = SettingsPanelRules.next(hideIdleAfter, options: SettingsPanelRules.idleOptions)
+            chooseHideIdle(item)
+            refreshOpenMenuRows(codexRunning: codexDesktopProcessExists())
+        case .shortcut: setSessionShortcut()
+        case .stateFolder: statusMenu.cancelTracking(); revealStateFile()
+        case .reset:
+            resetStatus()
+            updateCompletionNotices()
+            refreshOpenMenuRows(codexRunning: codexDesktopProcessExists())
+        }
     }
 
     func activateSession(_ id: String) {
         statusMenu.cancelTracking()
         markCompletionRead(id)
         if let session = sessions[id] { openSession(session) }
-    }
-
-    func addShortcutMenu(to menu: NSMenu) {
-        let item = NSMenuItem(title: "Set Shortcut…", action: #selector(setSessionShortcut), keyEquivalent: "")
-        item.target = self
-        item.title += "  " + (globalShortcut?.displayText ?? "Off")
-        menu.addItem(item)
-        if !shortcutRegistered {
-            let failed = NSMenuItem(title: "Shortcut unavailable (already in use)", action: nil, keyEquivalent: "")
-            failed.isEnabled = false; menu.addItem(failed)
-        }
     }
 
     @objc func setSessionShortcut() {
@@ -592,25 +609,6 @@ final class StatusController: NSObject, NSMenuDelegate {
         UserDefaults.standard.set(seconds, forKey: "hideIdleAfter")
     }
 
-    @objc func useDefaultIconStyle() {
-        setIconStyle(.default)
-    }
-
-    func setIconStyle(_ style: IconStyle) {
-        iconStyle = style
-        UserDefaults.standard.set(style.rawValue, forKey: "iconStyle")
-        render(state: activeState, startedAt: activeStartedAt)
-    }
-
-    @objc func selectPet(_ sender: NSMenuItem) {
-        guard let petId = sender.representedObject as? String else { return }
-        selectedPetId = petId
-        iconStyle = .pet
-        UserDefaults.standard.set(petId, forKey: "selectedPetId")
-        UserDefaults.standard.set(IconStyle.pet.rawValue, forKey: "iconStyle")
-        render(state: activeState, startedAt: activeStartedAt)
-    }
-
     @objc func revealStateFile() {
         try? FileManager.default.createDirectory(atPath: stateDir, withIntermediateDirectories: true)
         let url = URL(fileURLWithPath: stateDir)
@@ -626,14 +624,6 @@ final class StatusController: NSObject, NSMenuDelegate {
         fileMTimes.removeAll()
         legacyMTime = .distantPast
         render(state: .idle, startedAt: 0)
-    }
-
-    @objc func showAbout() {
-        NSApp.activate(ignoringOtherApps: true)
-        NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "Agent Status Bar",
-            .version: "",
-        ])
     }
 
     @objc func quit() {
@@ -1096,7 +1086,9 @@ final class StatusController: NSObject, NSMenuDelegate {
                let tail = transcriptTail(ofFileAt: session.transcript) {
                 let terminal = TranscriptStateRules.terminalSnapshot(in: tail, after: session.ts,
                     provider: session.provider, turnId: session.mainTurnId)
-                session.lastActivityAt = SessionStateRules.activityTimestamp(previous: session.lastActivityAt, terminal: terminal)
+                let activity = SessionStateRules.activityTimestamp(previous: session.lastActivityAt, terminal: terminal)
+                if activity != session.lastActivityAt { session.rowActivityAt = activity }
+                session.lastActivityAt = activity
             }
             sessions[id] = session
         }
@@ -1221,12 +1213,19 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func configureSessionRow(_ row: SessionRowView, _ session: Session) {
-        row.configure(name: sessionName(for: session), timer: sessionTimer(for: session),
+        row.configure(name: sessionName(for: session), timer: sessionRowTime(session),
                       provider: session.provider, sourceIcon: applicationIcons.image(provider: session.provider),
                       status: SessionMenuRules.status(state: session.effectiveState.rawValue,
                                                      unread: completionNotices.unread[session.id] != nil),
                       isCLI: surfaceTag(for: session) == "CLI", unread: completionNotices.unread[session.id] != nil,
-                      attentionSymbol: SessionMenuRules.attentionSymbol(state: session.effectiveState.rawValue))
+                      attentionSymbol: SessionMenuRules.attentionSymbol(state: session.effectiveState.rawValue),
+                      timeColumnWidth: sessionMenuTimeWidth)
+    }
+
+    func sessionRowTime(_ session: Session) -> String? {
+        let running = SessionMenuRules.status(state: session.effectiveState.rawValue).kind == .running
+        return running ? sessionTimer(for: session) : SessionMenuRules.relativeTime(
+            lastActivityAt: session.rowActivityAt, timestamp: session.ts, now: Date().timeIntervalSince1970)
     }
 
     func sessionName(for session: Session) -> String {
@@ -1591,7 +1590,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func synchronizeIconAnimation() {
-        guard StatusBarIconRules.shouldAnimate(style: iconStyle.rawValue, tone: defaultIconTone) else {
+        guard StatusBarIconRules.shouldAnimate(tone: defaultIconTone) else {
             iconAnimationTimer?.invalidate()
             iconAnimationTimer = nil
             frameIndex = 0
@@ -1681,9 +1680,8 @@ final class StatusController: NSObject, NSMenuDelegate {
             displayedTimer,
             String(Int(layout.itemWidth)),
             String(Int(height)),
-            iconStyle.rawValue,
-            selectedPetId,
             appearanceName,
+            statusIconForeground().rawValue,
         ].joined(separator: "|")
 
         statusItem.length = layout.itemWidth
@@ -1711,8 +1709,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     func applyCompletionBanner(_ banner: CompletionNoticeBanner, to button: NSStatusBarButton) {
         let layout = statusTitleLayout(label: banner.label, timer: "")
         let height = max(button.bounds.height, NSStatusItem.squareLength)
-        let sourceIcon = ApplicationStatusIconRenderer.image(source: applicationIcons.menuBarImage(provider: banner.provider),
-            provider: banner.provider, tone: banner.iconTone)
+        let sourceIcon = statusIcon(provider: banner.provider, tone: banner.iconTone)
         let content = StatusItemBitmapContent(size: NSSize(width: layout.itemWidth, height: height), icon: sourceIcon,
             iconRect: NSRect(x: statusIconLeftInset, y: (height - statusIconWidth) / 2, width: statusIconWidth, height: statusIconWidth),
             label: banner.label, labelRect: NSRect(x: layout.textX, y: 0, width: layout.textWidth, height: height),
@@ -1721,7 +1718,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         button.title = ""
         button.attributedTitle = NSAttributedString(string: "")
         button.effectiveAppearance.performAsCurrentDrawingAppearance {
-            button.image = statusBitmapRenderer.image(cacheKey: "notice|\(banner.kind)|\(banner.provider)|\(banner.label)|\(button.effectiveAppearance.name.rawValue)", content: content)
+            button.image = statusBitmapRenderer.image(cacheKey: "notice|\(banner.kind)|\(banner.provider)|\(banner.label)|\(button.effectiveAppearance.name.rawValue)|\(statusIconForeground().rawValue)", content: content)
         }
         button.imagePosition = .imageOnly
         button.imageScaling = .scaleNone
@@ -1785,111 +1782,22 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func icon(for state: State, frame: Int) -> NSImage {
-        let petImage = iconStyle == .pet ? effectivePet().flatMap { self.petImage(for: $0) } : nil
-        let source = SessionMenuRules.menuBarIcon(provider: activeProvider, style: iconStyle.rawValue, hasPet: petImage != nil)
-        if source == "pet", let petImage { return petIcon(source: petImage, state: state, frame: frame) }
-        let tone = defaultIconTone
-        return ApplicationStatusIconRenderer.image(source: applicationIcons.menuBarImage(provider: activeProvider),
-            provider: activeProvider, tone: tone,
-            opacity: StatusBarIconRules.opacity(tone: tone, frame: frame))
+        statusIcon(provider: activeProvider, tone: defaultIconTone,
+            opacity: StatusBarIconRules.opacity(tone: defaultIconTone, frame: frame))
     }
 
-    func loadPets() -> [PetInfo] {
-        let petsDir = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/pets")
-        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: petsDir) else { return [] }
-
-        var byId: [String: PetInfo] = [:]
-        for entry in entries.sorted() {
-            let dir = (petsDir as NSString).appendingPathComponent(entry)
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue else { continue }
-            let manifestPath = (dir as NSString).appendingPathComponent("pet.json")
-            guard let data = FileManager.default.contents(atPath: manifestPath),
-                  let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let id = manifest["id"] as? String,
-                  let displayName = manifest["displayName"] as? String else { continue }
-            let spritesheetName = manifest["spritesheetPath"] as? String ?? "spritesheet.webp"
-            let spritesheetPath = (dir as NSString).appendingPathComponent(spritesheetName)
-            guard FileManager.default.fileExists(atPath: spritesheetPath) else { continue }
-            byId[id] = PetInfo(id: id, displayName: displayName, spritesheetPath: spritesheetPath)
-        }
-
-        return byId.values.sorted { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+    func statusIconForeground() -> StatusBarIconRules.Foreground {
+        let button = statusItem.button
+        let dark = button?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return StatusBarIconRules.foreground(darkAppearance: dark,
+            highlighted: menuIsOpen || button?.isHighlighted == true)
     }
 
-    func effectivePet() -> PetInfo? {
-        if let selected = pets.first(where: { $0.id == selectedPetId }) {
-            return selected
-        }
-        return pets.first
-    }
-
-    func petImage(for pet: PetInfo) -> NSImage? {
-        if let cached = petImageCache[pet.id] {
-            return cached
-        }
-        guard let image = NSImage(contentsOfFile: pet.spritesheetPath) else { return nil }
-        petImageCache[pet.id] = image
-        return image
-    }
-
-    func petIcon(source: NSImage, state: State, frame: Int) -> NSImage {
-        let size: CGFloat = 18
-        let image = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ in
-            let animation = self.petAnimation(for: state)
-            let cellWidth: CGFloat = 192
-            let cellHeight: CGFloat = 208
-            let column = frame % animation.frames
-            let row = animation.row
-            let sourceY = max(0, source.size.height - CGFloat(row + 1) * cellHeight)
-            let sourceRect = NSRect(
-                x: CGFloat(column) * cellWidth,
-                y: sourceY,
-                width: cellWidth,
-                height: cellHeight
-            )
-            let drawHeight: CGFloat = self.shouldAnimate(state: state) ? 18 : 17
-            let drawWidth = drawHeight * (cellWidth / cellHeight)
-            let originX = (size - drawWidth) / 2
-            let originY = (size - drawHeight) / 2
-            source.draw(
-                in: NSRect(x: originX, y: originY, width: drawWidth, height: drawHeight),
-                from: sourceRect,
-                operation: .sourceOver,
-                fraction: 1
-            )
-            if state == .permission {
-                SessionStatusDrawing.color(SessionMenuRules.status(state: state.rawValue).tone)?.setFill()
-                NSBezierPath(ovalIn: NSRect(x: size - 5.5, y: size - 5.5, width: 5, height: 5)).fill()
-            }
-            return true
-        }
-        image.isTemplate = false
-        return image
-    }
-
-    func shouldAnimate(state: State) -> Bool {
-        switch state {
-        case .thinking, .tool, .compacting:
-            return true
-        case .permission, .needsInput, .waiting:
-            return iconStyle == .pet
-        case .idle, .done:
-            return false
-        }
-    }
-
-    func petAnimation(for state: State) -> PetAnimation {
-        switch state {
-        case .thinking:
-            return PetAnimation(row: 8, frames: 6)
-        case .tool, .compacting:
-            return PetAnimation(row: 7, frames: 6)
-        case .permission, .needsInput, .waiting:
-            return PetAnimation(row: 6, frames: 6)
-        case .idle, .done:
-            return PetAnimation(row: 0, frames: 6)
-        }
+    func statusIcon(provider: String, tone: SessionRowStatus.Tone, opacity: Double = 1) -> NSImage {
+        let template = applicationIcons.menuBarTemplateImage(provider: provider)
+        let foreground: NSColor? = template == nil ? nil : (statusIconForeground() == .white ? .white : .black)
+        return ApplicationStatusIconRenderer.image(source: template ?? applicationIcons.menuBarImage(provider: provider),
+            provider: provider, tone: tone, opacity: opacity, foreground: foreground)
     }
 
 }

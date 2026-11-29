@@ -1,8 +1,113 @@
 import AppKit
+import CoreText
+
+enum MenuTypography {
+    static let summary = NSFont.systemFont(ofSize: 11, weight: .medium)
+    static let group = NSFont.systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize - 3, weight: .regular)
+    static let section = NSFont.systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize - 1, weight: .semibold)
+    static let time = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    static func title(unread: Bool) -> NSFont {
+        unread ? .systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .bold) : .menuFont(ofSize: 0)
+    }
+}
+
+// 紧凑菜单文字共用测量、基线和绘制，避免 NSTextFieldCell 的隐含内边距。
+enum CompactMenuText {
+    static func width(_ text: String, font: NSFont) -> CGFloat {
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+        let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        return ceil(max(CGFloat(CTLineGetTypographicBounds(line, nil, nil, nil)), ink.maxX) - min(0, ink.minX)) + 2
+    }
+
+    static func baseline(font: NSFont, bounds: NSRect) -> CGFloat {
+        bounds.midY - (font.ascender + font.descender) / 2
+    }
+
+    static func draw(_ text: String, font: NSFont, color: NSColor, alignment: NSTextAlignment, bounds: NSRect) {
+        guard !text.isEmpty else { return }
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        var line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+        let rect = bounds.insetBy(dx: 1, dy: 0)
+        if CTLineGetTypographicBounds(line, nil, nil, nil) > Double(rect.width) {
+            let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
+            line = CTLineCreateTruncatedLine(line, Double(rect.width), .end, token) ?? line
+        }
+        let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        let x: CGFloat
+        switch alignment {
+        case .right: x = rect.maxX - ink.maxX
+        case .center: x = rect.midX - ink.midX
+        default: x = rect.minX - min(0, ink.minX)
+        }
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.saveGState()
+        context.clip(to: bounds)
+        context.textMatrix = .identity
+        context.textPosition = NSPoint(x: x, y: baseline(font: font, bounds: bounds))
+        CTLineDraw(line, context)
+        context.restoreGState()
+    }
+}
+
+final class CompactMenuTextField: NSTextField {
+    override var isFlipped: Bool { false }
+    var textBaseline: CGFloat { CompactMenuText.baseline(font: font!, bounds: bounds) }
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: CompactMenuText.width(stringValue, font: font!), height: ceil(font!.ascender - font!.descender))
+    }
+    override func draw(_ dirtyRect: NSRect) {
+        CompactMenuText.draw(stringValue, font: font!, color: textColor ?? .labelColor, alignment: alignment, bounds: bounds)
+    }
+}
+
+final class SessionSummaryTagView: NSView {
+    let summaryTag: MenuSummaryTag
+    let label = CompactMenuTextField(labelWithString: "")
+    init(tag: MenuSummaryTag) {
+        self.summaryTag = tag
+        let font = MenuTypography.summary
+        let width = CompactMenuText.width(tag.text, font: font) + 12
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: 20))
+        label.stringValue = tag.text; label.font = font
+        label.textColor = SessionStatusDrawing.color(tag.tone) ?? .secondaryLabelColor
+        label.frame = NSRect(x: 6, y: 3, width: width - 12, height: 15)
+        addSubview(label)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func draw(_ dirtyRect: NSRect) {
+        let color = SessionStatusDrawing.color(summaryTag.tone) ?? .secondaryLabelColor
+        color.withAlphaComponent(0.12).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+    }
+}
+
+final class SessionSummaryView: NSView {
+    init(tags: [MenuSummaryTag], width: CGFloat) {
+        var positioned: [(SessionSummaryTagView, CGFloat, CGFloat)] = []
+        var x: CGFloat = 22
+        var row: CGFloat = 0
+        for tag in tags {
+            let view = SessionSummaryTagView(tag: tag)
+            if x > 22 && x + view.frame.width > width - 14 { row += 1; x = 22 }
+            positioned.append((view, x, row)); x += view.frame.width + 6
+        }
+        let height = 32 + row * 26
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        autoresizingMask = [.width]
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(tags.map(\.text).joined(separator: " · "))
+        for (view, x, row) in positioned {
+            view.frame.origin = NSPoint(x: x, y: height - 26 - row * 26)
+            addSubview(view)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
 
 final class SessionGroupHeaderView: NSView {
-    private let titleField = NSTextField(labelWithString: "")
-    private let countField = NSTextField(labelWithString: "")
+    private let titleField = CompactMenuTextField(labelWithString: "")
+    private let countField = CompactMenuTextField(labelWithString: "")
     private let rowH: CGFloat = 14
     private let titleX: CGFloat = 22
     private let rightPad: CGFloat = 14
@@ -12,15 +117,15 @@ final class SessionGroupHeaderView: NSView {
         autoresizingMask = [.width]
 
         titleField.stringValue = title
-        titleField.font = .systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize - 3, weight: .regular)
-        titleField.textColor = .tertiaryLabelColor
+        titleField.font = MenuTypography.group
+        titleField.textColor = .secondaryLabelColor
         titleField.lineBreakMode = .byTruncatingTail
         titleField.allowsDefaultTighteningForTruncation = false
         addSubview(titleField)
 
         countField.stringValue = "\(count)"
-        countField.font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize - 3, weight: .regular)
-        countField.textColor = .tertiaryLabelColor
+        countField.font = titleField.font
+        countField.textColor = .secondaryLabelColor
         countField.alignment = .right
         addSubview(countField)
     }
@@ -31,14 +136,14 @@ final class SessionGroupHeaderView: NSView {
 
     override func layout() {
         super.layout()
-        let countW: CGFloat = 26
+        let countW = countField.intrinsicContentSize.width
         countField.frame = NSRect(x: bounds.width - rightPad - countW,
                                   y: 0,
                                   width: countW,
                                   height: 14)
         titleField.frame = NSRect(x: titleX,
                                   y: 0,
-                                  width: max(80, countField.frame.minX - titleX - 8),
+                                  width: max(0, countField.frame.minX - titleX - 12),
                                   height: 14)
     }
 }
@@ -53,7 +158,7 @@ final class MenuSectionHeaderView: NSView {
         autoresizingMask = [.width]
 
         titleField.stringValue = title
-        titleField.font = .systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize - 1, weight: .semibold)
+        titleField.font = MenuTypography.section
         titleField.textColor = .secondaryLabelColor
         titleField.lineBreakMode = .byTruncatingTail
         addSubview(titleField)
@@ -105,10 +210,14 @@ final class SessionAttentionSymbolView: NSView {
 }
 
 final class SessionRowView: NSView {
+    static func requiredTitleWidth(_ field: NSTextField) -> CGFloat {
+        // intrinsicContentSize 不包含 NSTextFieldCell 绘制所需的全部水平内边距。
+        ceil(max(field.intrinsicContentSize.width, field.cell?.cellSize.width ?? 0))
+    }
     let id: String
     var onClick: (() -> Void)?
     private let nameField = NSTextField(labelWithString: "")
-    private let timerField = NSTextField(labelWithString: "")
+    private let timerField = CompactMenuTextField(labelWithString: "")
     private let cliField = NSTextField(labelWithString: "CLI")
     private let sourceView = NSImageView()
     private let fallbackField = NSTextField(labelWithString: "")
@@ -118,6 +227,7 @@ final class SessionRowView: NSView {
     private let rowH: CGFloat = 24
     private var hovered = false
     private var statusTone: SessionRowStatus.Tone = .none
+    private var timeColumnWidth: CGFloat = 74
 
     init(id: String, width: CGFloat) {
         self.id = id
@@ -133,7 +243,7 @@ final class SessionRowView: NSView {
         highlightView.isHidden = true
         addSubview(highlightView)
         nameField.font = .menuFont(ofSize: 0)
-        timerField.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        timerField.font = MenuTypography.time
         timerField.alignment = .right
         cliField.font = .monospacedSystemFont(ofSize: 9, weight: .medium)
         cliField.alignment = .right
@@ -155,9 +265,11 @@ final class SessionRowView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     func configure(name: String, timer: String?, provider: String, sourceIcon: NSImage?,
-                   status: SessionRowStatus, isCLI: Bool, unread: Bool = false, attentionSymbol: String? = nil) {
+                   status: SessionRowStatus, isCLI: Bool, unread: Bool = false, attentionSymbol: String? = nil,
+                   timeColumnWidth: CGFloat = 74) {
+        self.timeColumnWidth = timeColumnWidth
         nameField.stringValue = name
-        nameField.font = unread ? .systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .bold) : .menuFont(ofSize: 0)
+        nameField.font = MenuTypography.title(unread: unread)
         toolTip = status.text
         timerField.stringValue = timer ?? ""
         timerField.isHidden = timer == nil
@@ -186,15 +298,15 @@ final class SessionRowView: NSView {
         sourceView.frame = NSRect(x: 22, y: 4, width: 16, height: 16)
         fallbackField.frame = NSRect(x: 16, y: 4, width: 28, height: 16)
         statusDot.frame = NSRect(x: 32, y: 2, width: 9, height: 9)
-        let timerWidth: CGFloat = timerField.isHidden ? 0 : 74
-        let timerX = width - 12 - timerWidth
+        let timerWidth: CGFloat = timerField.isHidden ? 0 : timeColumnWidth
+        let timerX = width - SessionMenuRules.rowRightInset - timerWidth
         let cliWidth: CGFloat = cliField.isHidden ? 0 : 26
-        let cliRight = timerX - (timerField.isHidden ? 0 : 8)
+        let cliRight = timerX - (timerField.isHidden ? 0 : SessionMenuRules.rowTimeGap)
         cliField.frame = NSRect(x: cliRight - cliWidth, y: 5.5, width: cliWidth, height: 13)
         let titleRight = cliRight - cliWidth - (cliField.isHidden ? 0 : 8)
         nameField.frame = NSRect(x: 46, y: 3.5, width: max(0, titleRight - 46), height: 17)
         if !attentionView.isHidden {
-            let measured = ceil((nameField.stringValue as NSString).size(withAttributes: [.font: nameField.font!]).width)
+            let measured = Self.requiredTitleWidth(nameField)
             nameField.frame.size.width = min(measured, max(0, titleRight - 46 - 20))
             attentionView.frame = NSRect(x: nameField.frame.maxX + 4, y: 4, width: 16, height: 16)
         }

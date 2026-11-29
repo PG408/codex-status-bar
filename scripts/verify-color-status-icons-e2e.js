@@ -13,6 +13,7 @@ const path = require("path");
 // 非正方形图标拉伸或偏心、空图标不兜底、角标仍贴画布而非可见图标、透明环擦除父背景。
 // 主体测量风险：阴影被算进尺寸、低分辨率裁剪残留边距、只测画布而漏掉按钮缩放、
 // 橙色主体仍小于 alpha 边界、角标使主体缩小。用实际菜单栏按钮的像素截图复核。
+// 模板风险：资源缺失不回退、两个标志视觉尺寸不同、壁纸/高亮切换不重绘、状态点被整体染色、误改菜单行。
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, ".tmp/color-status-icons-e2e");
 fs.mkdirSync(output, { recursive: true });
@@ -56,11 +57,11 @@ function block(signature) {
 const methods = ["updateStatusIconSource(lead:", "render(state:", "synchronizeIconAnimation()", "advanceIconAnimation()",
   "icon(for", "applyTitle()", "applyIconOnlyStatus(to", "applyCompletionBanner(_", "applyAccessibility(to",
   "statusTitleLayout(label:", "statusTitleFont()", "statusTitleAttributes()", "measuredTextWidth(_", "currentStatusTimer()", "currentElapsedSeconds()", "elapsed(_",
-  "petIcon(source:", "shouldAnimate(state:", "petAnimation(for", "sessionName(for"];
+  "sessionName(for", "statusIcon(provider:", "statusIconForeground()", "installStatusAppearanceObservation()", "menuWillOpen(_"];
 const source = `
 import AppKit
 typealias NSStatusBarButton = NSButton
-final class TestStatusItem { let button: NSButton? = NSButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24)); var length: CGFloat = 24 }
+final class TestStatusItem { var button: NSButton? = NSButton(frame: NSRect(x: 0, y: 0, width: 24, height: 24)); var length: CGFloat = 24 }
 final class Canvas: NSView { override func draw(_ rect: NSRect) { NSColor.windowBackgroundColor.setFill(); rect.fill() } }
 final class TemporaryDefaults {
     let path: String
@@ -88,8 +89,10 @@ final class RecordingBitmapRenderer {
         return renderer.image(cacheKey: cacheKey, content: content)
     }
 }
-final class ReplayController {
-${["enum State:", "enum IconStyle:", "struct Session {", "struct PetInfo {", "struct PetAnimation {", "struct StatusTitleLayout {", "var defaultIconTone:"].map(name => block("    " + name)).join("\n")}
+final class ReplayController: NSObject, NSMenuDelegate {
+    func menuDidClose(_ menu: NSMenu) { menuIsOpen = false; applyTitle() }
+    func reconcileMenuWidth(_ menu: NSMenu) {}
+${["enum State:", "struct Session {", "struct StatusTitleLayout {", "var defaultIconTone:"].map(name => block("    " + name)).join("\n")}
     var sessions: [String: Session] = [:]
     var visibleIds: Set<String> = []
     func visibleMenuSessions() -> [Session] { sessions.values.filter { visibleIds.contains($0.id) } }
@@ -103,31 +106,33 @@ ${["enum State:", "enum IconStyle:", "struct Session {", "struct PetInfo {", "st
         let defaults = UserDefaults.standard
 ${block('        if defaults.object(forKey: "showSessionName") != nil {')}
     }
-    var activeProvider = "codex", selectedPetId = ""
+    var activeProvider = "codex"
     var activeSessionId: String?
     var activeHasVisibleSession = false
     var activeState: State = .idle
     var activeStartedAt: Double = 0
     var showTimer = true, showStatusText = true
     var frameIndex = 0
-    var iconStyle: IconStyle = .default
     var iconAnimationTimer: Timer?
     var completionNotices = CompletionNoticeState()
+    var menuIsOpen = false
+    var statusAppearanceObservation: NSKeyValueObservation?
+    var useInstalledIcons = false
     let statusIconWidth: CGFloat = 18, statusIconLeftInset: CGFloat = 1, statusIconTextGap: CGFloat = 2,
         statusIconTimerGap: CGFloat = 2, statusTextTimerGap: CGFloat = 6, statusTimerSafetyPadding: CGFloat = 1, statusVerticalInset: CGFloat = 2
     var loads: [String] = []
-    lazy var applicationIcons = ApplicationIconStore(load: { [unowned self] bundle in
+    lazy var applicationIcons: ApplicationIconStore = {
+      if useInstalledIcons { return ApplicationIconStore() }
+      return ApplicationIconStore(load: { [unowned self] bundle in
         self.loads.append(bundle)
         let color = bundle.contains("anthropic") ? NSColor(srgbRed: 0.9, green: 0.3, blue: 0.1, alpha: 1) : NSColor(srgbRed: 0.2, green: 0.7, blue: 0.4, alpha: 1)
         return NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
             color.setFill(); rect.fill()
             NSColor.systemPurple.setFill(); NSRect(x: 0, y: 0, width: 4, height: 16).fill(); return true
         }
-    })
+      }, loadTemplate: { _ in nil })
+    }()
     func playSoundIfNeeded(for state: State) {}
-    func effectivePet() -> PetInfo? { PetInfo(id: "test", displayName: "test", spritesheetPath: "") }
-    let sprite = NSImage(size: NSSize(width: 192 * 6, height: 208 * 9), flipped: false) { rect in NSColor.systemPink.setFill(); rect.fill(); return true }
-    func petImage(for pet: PetInfo) -> NSImage? { sprite }
 ${methods.map(name => block("    func " + name)).join("\n")}
 ${block("func toggleSessionName()")}
 }
@@ -142,6 +147,7 @@ ${block("func toggleSessionName()")}
     var checks: [[String: Any]] = []
     var badgeMeasurements: [[String: Any]] = []
     var cropMeasurements: [[String: Any]] = []
+    var templateMeasurements: [[String: Any]] = []
     func check(_ passed: Bool, _ name: String) { checks.append(["name": name, "passed": passed]); print((passed ? "PASS " : "FAIL ") + name) }
     let preference = ReplayController()
     preference.restoreSessionNamePreference()
@@ -434,6 +440,140 @@ ${block("func toggleSessionName()")}
             } else { check(false, "native menu bar screenshot available for " + provider + " " + theme) }
         }
     }
+    // 通过生产取图与渲染路径，把安装中的官方资源显示在真正的 NSStatusBarButton 上。
+    let templateController = ReplayController()
+    templateController.useInstalledIcons = true
+    templateController.sessions = c.sessions
+    templateController.visibleIds = ["codex", "claude"]
+    templateController.showTimer = false; templateController.showStatusText = false
+    let realItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    templateController.statusItem.button = realItem.button
+    templateController.installStatusAppearanceObservation()
+    let button = realItem.button!
+    func captureTemplateButton(settle: Bool = true) -> NSBitmapImageRep {
+        if settle { RunLoop.main.run(until: Date().addingTimeInterval(0.06)) }
+        let bitmap = button.bitmapImageRepForCachingDisplay(in: button.bounds)!
+        button.effectiveAppearance.performAsCurrentDrawingAppearance { button.cacheDisplay(in: button.bounds, to: bitmap) }
+        return bitmap.converting(to: .sRGB, renderingIntent: .default) ?? bitmap
+    }
+    func monochrome(_ color: NSColor, white: Bool) -> Bool {
+        abs(color.redComponent-color.greenComponent) < 0.025 && abs(color.greenComponent-color.blueComponent) < 0.025 &&
+            (white ? color.redComponent > 0.9 : color.redComponent < 0.1)
+    }
+    func saveEnlarged(_ bitmap: NSBitmapImageRep, filename: String, dark: Bool) throws {
+        let raw = NSImage(size: button.bounds.size); raw.addRepresentation(bitmap)
+        let enlarged = NSImage(size: NSSize(width: button.bounds.width*8, height: button.bounds.height*8), flipped: false) { rect in
+            (dark ? NSColor(srgbRed: 0.12, green: 0.12, blue: 0.12, alpha: 1) : .white).setFill(); rect.fill()
+            NSGraphicsContext.current?.imageInterpolation = .none
+            raw.draw(in: rect); return true
+        }
+        try NSBitmapImageRep(data: enlarged.tiffRepresentation!)!.representation(using: .png, properties: [:])!
+            .write(to: URL(fileURLWithPath: directory + "/" + filename))
+    }
+    for provider in ["codex", "claude"] {
+        guard let template = templateController.applicationIcons.menuBarTemplateImage(provider: provider) else {
+            templateMeasurements.append(["provider": provider, "installed": false]); continue
+        }
+        let resource = StatusBarIconRules.templateResource(provider: provider)
+        check(template === templateController.applicationIcons.menuBarTemplateImage(provider: provider), provider + " template is cached by installed application bundle")
+        check(!template.isTemplate && templateController.applicationIcons.image(provider: provider) === templateController.applicationIcons.image(provider: provider),
+              provider + " template uses separate pixels and leaves cached menu row source intact")
+        templateController.updateStatusIconSource(lead: templateController.sessions[provider])
+        for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+            let dark = theme == "dark"
+            templateController.completionNotices.unread[provider] = nil
+            button.highlight(false); button.appearance = NSAppearance(named: appearance)
+            templateController.render(state: .idle, startedAt: 0)
+            let bitmap = captureTemplateButton()
+            let scale = CGFloat(bitmap.pixelsHigh)/button.bounds.height
+            let body = subjectPixels(bitmap) { monochrome($0, white: dark) }
+            check(body != nil && abs(max(body!.width, body!.height)-16*scale) <= 1,
+                  provider + " " + theme + " official monochrome body longest side is sixteen points in real status bar")
+            if let body {
+                check(abs(body.midY/scale-button.bounds.midY) <= 0.75 && abs(body.midX/scale-button.bounds.midX) <= 0.75,
+                      provider + " " + theme + " template body is centered in status bar button")
+                templateMeasurements.append(["provider": provider, "theme": theme, "installed": true,
+                    "bundle": resource.bundleId, "effectiveAppearance": button.effectiveAppearance.name.rawValue,
+                    "widthPx": body.width, "heightPx": body.height, "buttonHeightPt": button.bounds.height, "scale": scale])
+            }
+            let plainPixels = pixels(button.image!, scale: 2)
+            check(subjectPixels(plainPixels) { !monochrome($0, white: dark) } == nil,
+                  provider + " " + theme + " all opaque source pixels use correct menu bar foreground")
+            for (tone, state) in [(SessionRowStatus.Tone.red, ReplayController.State.permission), (.orange, .needsInput), (.blue, .tool), (.green, .done)] {
+                if tone == .green { templateController.completionNotices.unread[provider] = UnreadCompletion(turnId: "template-turn", completedAt: Date().timeIntervalSince1970) }
+                templateController.render(state: state, startedAt: 0)
+                let badged = captureTemplateButton()
+                let cx = Int((button.bounds.midX+6)*scale), cy = Int((button.bounds.midY+6)*scale)
+                let actual = badged.colorAt(x: cx, y: cy)!.usingColorSpace(.sRGB)!
+                var expected = NSColor.clear
+                button.effectiveAppearance.performAsCurrentDrawingAppearance { expected = SessionStatusDrawing.color(tone)!.usingColorSpace(.sRGB)! }
+                check(abs(actual.redComponent-expected.redComponent) < 0.15 && abs(actual.greenComponent-expected.greenComponent) < 0.15 && abs(actual.blueComponent-expected.blueComponent) < 0.15,
+                      provider + " " + theme + " template tint preserves " + tone.rawValue + " badge pixels")
+                if tone == .red {
+                    try saveEnlarged(badged, filename: "template-" + provider + "-" + theme + "-badge-8x.png", dark: dark)
+                    try badged.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: directory + "/template-" + provider + "-" + theme + "-native.png"))
+                }
+            }
+            button.highlight(true)
+            templateController.applyTitle()
+            check(templateController.statusIconForeground() == .white && subjectPixels(pixels(button.image!)) { monochrome($0, white: true) } != nil,
+                  provider + " " + theme + " highlighted button renders white template")
+            try saveEnlarged(captureTemplateButton(), filename: "template-" + provider + "-" + theme + "-highlight-8x.png", dark: dark)
+            button.highlight(false)
+            templateController.render(state: .permission, startedAt: 0)
+            let trackingMenu = NSMenu(); trackingMenu.delegate = templateController
+            trackingMenu.addItem(NSMenuItem(title: "Template foreground verification", action: nil, keyEquivalent: ""))
+            realItem.menu = trackingMenu
+            var capturedTrackingMenu = false
+            let trackingTimer = Timer(timeInterval: 0.1, repeats: false) { _ in
+                capturedTrackingMenu = true
+                let native = captureTemplateButton(settle: false)
+                check(templateController.menuIsOpen && templateController.statusIconForeground() == .white
+                    && subjectPixels(pixels(button.image!)) { monochrome($0, white: true) } != nil,
+                    provider + " " + theme + " real opened status menu uses white template foreground")
+                let scale = CGFloat(native.pixelsHigh)/button.bounds.height
+                let dot = native.colorAt(x: Int((button.bounds.midX+6)*scale), y: Int((button.bounds.midY+6)*scale))!.usingColorSpace(.sRGB)!
+                check(isBadgeRed(dot), provider + " " + theme + " real opened status menu retains red badge")
+                try! saveEnlarged(native, filename: "template-" + provider + "-" + theme + "-menu-open-8x.png", dark: dark)
+                trackingMenu.cancelTrackingWithoutAnimation()
+            }
+            RunLoop.main.add(trackingTimer, forMode: .eventTracking)
+            button.performClick(nil)
+            check(capturedTrackingMenu, provider + " " + theme + " actual status button opens native menu")
+            trackingTimer.invalidate(); realItem.menu = nil
+            button.appearance = NSAppearance(named: dark ? .aqua : .darkAqua)
+            _ = captureTemplateButton()
+            check(subjectPixels(pixels(button.image!)) { monochrome($0, white: !dark) } != nil,
+                  provider + " appearance observation redraws source without session or timer changes")
+        }
+    }
+    button.appearance = nil; button.highlight(false)
+    templateController.completionNotices.unread.removeAll()
+    templateController.render(state: .idle, startedAt: 0)
+    let actualAppearance = button.effectiveAppearance.name.rawValue
+    let foreground = templateController.statusIconForeground()
+    let automatic = captureTemplateButton()
+    templateMeasurements.append(["case": "automatic-menu-bar-appearance", "appearance": actualAppearance, "foreground": foreground.rawValue])
+    check(subjectPixels(automatic) { monochrome($0, white: foreground == .white) } != nil,
+          "unforced real menu bar appearance supplies current foreground")
+    NSStatusBar.system.removeStatusItem(realItem)
+    for failure in ["missing", "invalid", "transparent"] {
+        var attempts = 0
+        let unavailable = ApplicationIconStore(load: { _ in c.applicationIcons.image(provider: "claude") }, loadTemplate: { _ in
+            attempts += 1
+            if failure == "invalid" { return NSImage(data: Data("invalid image".utf8)) }
+            if failure == "transparent" { return NSImage(size: NSSize(width: 24, height: 24), flipped: false) { _ in true } }
+            return nil
+        })
+        for provider in ["claude", "codex"] {
+            check(unavailable.menuBarTemplateImage(provider: provider) == nil && unavailable.menuBarTemplateImage(provider: provider) == nil,
+                  failure + " " + provider + " template safely declines and caches unavailable resource")
+            let fallback = ApplicationStatusIconRenderer.image(source: unavailable.menuBarImage(provider: provider), provider: provider, tone: .none)
+            check(subjectPixels(pixels(fallback)) { abs($0.redComponent-$0.greenComponent) > 0.15 } != nil,
+                  failure + " " + provider + " template falls back to existing colored application pixels")
+        }
+        check(attempts == 2, failure + " templates do not reload missing files on every animation frame")
+    }
     let aliases: [(String, Bool, String, SessionRowStatus.Tone)] = [
         ("thinking",false,"Running",.blue), ("tool",false,"Running",.blue), ("compacting",false,"Running",.blue), ("subagent",false,"Running",.blue),
         ("permission",false,"Needs auth",.red), ("needs_input",false,"Needs input",.orange),
@@ -547,11 +687,7 @@ ${block("func toggleSessionName()")}
     check(ApplicationStatusIconRenderer.image(source: nil, provider: "claude", tone: .none).tiffRepresentation != nil, "missing installed app has neutral source abbreviation fallback")
     c.sessions = Dictionary(uniqueKeysWithValues: states.map { ($0.key, ReplayController.Session(json: $0.value, id: $0.key)) }); c.visibleIds = ["codex", "claude"]
     c.updateStatusIconSource(lead: c.sessions["codex"])
-    c.iconStyle = .pet; c.render(state: .tool, startedAt: origin)
-    let pet = pixels(c.icon(for: .tool, frame: 0)).representation(using: .png, properties: [:])
-    let originalPet = pixels(c.petIcon(source: c.sprite, state: .tool, frame: 0)).representation(using: .png, properties: [:])
-    check(pet == originalPet && c.iconAnimationTimer == nil, "Pet rendering and frame behavior remain unchanged")
-    c.iconStyle = .default; c.render(state: .tool, startedAt: origin)
+    c.render(state: .tool, startedAt: origin)
     c.completionNotices.banner = CompletionNoticeBanner(sessionId: "claude", provider: "claude", name: "Claude completion", expiresAt: Date().timeIntervalSince1970 + 8, additionalCount: 1)
     check(c.completionNotices.banner!.label == "Claude completion +1" && c.completionNotices.banner!.iconTone == .green, "completion title has no checkmark and its notice tone is green")
     for (theme, name) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
@@ -581,7 +717,7 @@ ${block("func toggleSessionName()")}
     c.completionNotices.banner = nil; c.applyTitle()
     check(c.statusItem.button!.image !== banner && c.activeStartedAt == origin, "banner dismissal restores normal colored status and timer")
     c.iconAnimationTimer?.invalidate()
-    let report: [String: Any] = ["checks": checks, "badgeMeasurements": badgeMeasurements, "cropMeasurements": cropMeasurements,
+    let report: [String: Any] = ["checks": checks, "badgeMeasurements": badgeMeasurements, "cropMeasurements": cropMeasurements, "templateMeasurements": templateMeasurements,
         "passed": !checks.contains { $0["passed"] as? Bool == false }]
     try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted,.sortedKeys]).write(to: URL(fileURLWithPath: directory + "/report.json"))
     if checks.contains(where: { $0["passed"] as? Bool == false }) { exit(1) }
