@@ -110,6 +110,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         var ts: Double
         var lastPromptAt: Double
         var lastActivityAt: Double
+        var idleCompactionCandidate: Bool
         var rowActivityAt: Double
         var attentionRequestedAt: Double
         var visibleUntilMs: Double
@@ -119,6 +120,7 @@ final class StatusController: NSObject, NSMenuDelegate {
             self.id = id
             self.lastPromptAt = (object["lastPromptAt"] as? NSNumber)?.doubleValue ?? 0
             self.lastActivityAt = SessionStateRules.activityTimestamp(in: object)
+            self.idleCompactionCandidate = SessionStateRules.isIdleClaudeCompactionCandidate(object)
             self.rowActivityAt = (object["lastActivityAt"] as? NSNumber)?.doubleValue ?? 0
             self.attentionRequestedAt = (object["attentionRequestedAt"] as? NSNumber)?.doubleValue ?? 0
             self.state = State(rawValue: object["state"] as? String ?? "idle") ?? .idle
@@ -1470,9 +1472,14 @@ final class StatusController: NSObject, NSMenuDelegate {
     ) -> State {
         let isDesktop = isDesktopSession(session)
         let hasLivePid = !isDesktop && session.pid > 0 && pidAlive(session.pid)
-        let terminalState = transcriptTerminalState(
+        var terminalState = transcriptTerminalState(
             session.transcript, after: session.ts, provider: session.provider, turnId: session.mainTurnId
         )
+        if terminalState == .none, state == .compacting, session.idleCompactionCandidate,
+           let tail = transcriptTail(ofFileAt: session.transcript) {
+            terminalState = TranscriptStateRules.idleClaudeCompactionTerminalState(in: tail,
+                after: session.lastPromptAt, before: session.taskStartedAt, turnId: session.mainTurnId)
+        }
         if session.provider == "claude", terminalState == .interrupted {
             clearInterruptedClaudeTools(session)
         }

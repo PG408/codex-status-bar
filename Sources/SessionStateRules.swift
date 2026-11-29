@@ -17,6 +17,29 @@ enum SessionStateRules {
     static let staleAfter: TimeInterval = 15 * 60
     static let sessionRetentionAfter: TimeInterval = 7 * 24 * 60 * 60
 
+    static func isIdleClaudeCompactionCandidate(_ object: [String: Any]) -> Bool {
+        guard object["provider"] as? String == "claude",
+              object["state"] as? String == "compacting",
+              object["lastEvent"] as? String == "PreCompact",
+              let prompt = object["lastPromptAt"] as? Double, prompt > 0,
+              let timestamp = object["ts"] as? Double, timestamp > prompt,
+              let record = object["taskRecord"] as? [String: Any],
+              record["state"] as? String == "running",
+              record["startedAt"] as? Double == timestamp,
+              let facts = object["statusFacts"] as? [String: Any],
+              let main = facts["main"] as? [String: Any],
+              main["state"] as? String == "compacting",
+              main["startedAt"] as? Double == timestamp,
+              let turn = main["turnId"] as? String, !turn.isEmpty,
+              record["turnId"] as? String == turn else { return false }
+        for key in ["runningMainTools", "pendingUserInputs"] {
+            if let work = facts[key] as? [String: Any], !work.isEmpty { return false }
+        }
+        if let children = facts["subagents"] as? [String: [String: Any]],
+           children.values.contains(where: { $0["state"] as? String != "done" }) { return false }
+        return true
+    }
+
     static func shouldRestoreMainPresentation(
         activity: String,
         activeSubagentKey: String,

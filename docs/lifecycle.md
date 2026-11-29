@@ -112,6 +112,10 @@ Claude records use the same retention and idle-menu rules. Their desktop host
 is identified only by `com.anthropic.claudefordesktop`; Codex running state
 cannot keep a Claude task active. Task timing starts at `UserPromptSubmit`
 and survives `PreCompact` followed by `SessionStart source: compact`.
+For Claude, neither event can revive an ended main turn. Manual `/compact` in
+an idle session is maintenance; it leaves the status and completion/activity
+timestamps untouched. Manual and auto compaction during unfinished work retain
+the existing task origin and resume normally.
 The host id names the state file and `sessionId`; CLI rotation updates only
 `cliSessionId`. Hooks verify this CLI id against desktop metadata on every
 event. Before the field exists, both writers inspect a bounded PPID chain and
@@ -129,6 +133,28 @@ transcript, including when no Stop hook arrives. Normal completion is recorded
 by `Stop`; `StopFailure`, interruption, archive, and SessionEnd alone do not
 authorize completion sounds. A normal completion is consumed once per session
 and prompt, including while sounds are muted.
+
+Old versions could accept idle PreCompact solely because the old turn ID still
+matched, resetting a completed task's start to the compaction timestamp.
+The ordinary Claude transcript reader recognizes interruptions rather than
+normal assistant completion and filters records before state `ts`, so the
+earlier completed turn could not settle this newer malformed state.
+
+A conservative read-only overlay repairs that exact legacy shape: a Claude
+`PreCompact` with compacting main state, a running task whose start was reset
+to state `ts`, an earlier recorded Prompt and no pending tools, input or child
+agents. The transcript tail must identify the same Prompt, followed by an
+assistant `end_turn` and its matching `stop_hook_summary` with
+`preventedContinuation: false`, both before the reset start. Later user messages
+or API requests invalidate the evidence. Missing, truncated or ambiguous proof
+leaves ordinary state handling in place. A genuine running compaction retains
+its original task start and cannot satisfy the reset-start condition.
+
+Recovery presents `done`, including after the stale-state timeout, without
+rewriting the state file or synthesizing a completed task record. Normal Stop
+evidence remains mandatory for sound, unread and completion notices. The
+reported 2026-11-29 example was verified by read-only replay; its original
+PreCompact trigger was not retained, so whether it was manual or auto is unknown.
 
 Desktop titles and archive flags are read from
 `~/Library/Application Support/Claude/claude-code-sessions/<account>/<org>/local_<uuid>.json`,

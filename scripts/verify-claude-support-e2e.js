@@ -8,6 +8,8 @@ const { CLAUDE_EVENT_SPECS, removeOwnHooks } = require("./lib/hook-manager");
 // 失败方式：继承桌面环境的嵌套 CLI 覆盖父状态；元数据延迟导致永久忽略；
 // CLI 换号丢计时/标题或产生重复文件；迁移误选旧 done、误报完成、丢未读/已读；
 // 迁移与 hook 并发覆盖新状态；无 host、不同 host 或 Codex 被错误合并。
+// 压缩风险：空闲维护复活旧轮、PostCompact 再次复活、任务记录完成被忽略、
+// 真正运行中压缩丢计时、旧 transcript 完成误杀新轮、读取修复发出重复提醒。
 // 所有安装、事件执行和元数据变更都使用隔离 HOME；原生层只记录打开和声音决策。
 const root = path.resolve(__dirname, "..");
 const output = path.join(root, ".tmp", "claude-support-e2e");
@@ -215,6 +217,40 @@ check("stale desktop metadata is retried on later events", () => {
   assert.equal(state().state, "thinking");
 });
 
+check("idle compaction and its resume preserve terminal bytes and completion identity", () => {
+  desktopCLI("idle-compact-cli");
+  const payload = { session_id: "idle-compact-cli", prompt_id: "idle-compact-turn" };
+  installedHook("UserPromptSubmit", payload);
+  installedHook("Stop", payload);
+  const file = path.join(env.AGENT_STATUSBAR_DIR, "state.d", `claude-${host}.json`);
+  const before = fs.readFileSync(file), completedAt = state().taskRecord.completedAt;
+  for (const trigger of ["auto", "manual", "unknown"]) {
+    installedHook("PreCompact", { ...payload, trigger });
+    installedHook("SessionStart", { ...payload, source: "compact" });
+    assert.deepEqual(fs.readFileSync(file), before, trigger + " maintenance must not refresh timestamps or completion");
+  }
+  installedHook("Stop", payload);
+  assert.equal(state().taskRecord.completedAt, completedAt, "repeated Stop keeps original completion identity");
+  const inconsistent = state();
+  inconsistent.state = inconsistent.statusFacts.main.state = "thinking";
+  json(file, inconsistent);
+  const bytes = fs.readFileSync(file);
+  installedHook("PreCompact", { ...payload, trigger: "auto" });
+  installedHook("SessionStart", { ...payload, source: "compact" });
+  assert.deepEqual(fs.readFileSync(file), bytes, "completed taskRecord vetoes otherwise active-looking main facts");
+  installedHook("UserPromptSubmit", { ...payload, prompt_id: "new-turn" });
+  const origin = state().taskRecord.startedAt;
+  installedHook("PreCompact", { ...payload, prompt_id: "new-turn", trigger: "auto" });
+  assert.equal(state().state, "compacting");
+  assert.equal(state().taskRecord.startedAt, origin);
+  installedHook("SessionStart", { ...payload, prompt_id: "new-turn", source: "compact" });
+  assert.equal(state().state, "thinking");
+  assert.equal(state().taskRecord.startedAt, origin);
+  installedHook("Stop", { ...payload, prompt_id: "new-turn" });
+  assert.equal(state().taskRecord.state, "completed");
+  json(path.join(dir, "idle-compaction-writer.json"), { before: JSON.parse(before), after: state(), origin });
+});
+
 check("native presentation, liveness, sounds, clicks, metadata and archive replay", () => {
   const swift = fs.readFileSync(path.join(root, "Sources", "main.swift"), "utf8");
   function block(signature) {
@@ -344,6 +380,62 @@ ${functions.map(name => block("    func " + name)).join("\n")}
         let firstPrompt = (normal["steps"] as! [[String: Any]])[1]["states"] as! [String: [String: Any]]
         let object = firstPrompt["claude-${host}"]!
         let session = NativeController.Session(json: object, id: "claude-${host}")
+        let recoveryTime = Date().timeIntervalSince1970
+        let promptTime = recoveryTime - 3600, compactTime = recoveryTime - 10
+        let iso = ISO8601DateFormatter(); iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        func record(_ fields: [String: Any], at time: Double) -> String {
+            var value = fields; value["timestamp"] = iso.string(from: Date(timeIntervalSince1970: time))
+            return String(data: try! JSONSerialization.data(withJSONObject: value), encoding: .utf8)!
+        }
+        let turn = "idle-compact-recovery"
+        let user = record(["type": "user", "promptId": turn, "message": ["content": "Prompt"]], at: promptTime+1)
+        let ending = record(["type": "assistant", "uuid": "final", "message": ["stop_reason": "end_turn", "content": []]], at: promptTime+5)
+        let summary = record(["type": "system", "subtype": "stop_hook_summary", "parentUuid": "final", "preventedContinuation": false], at: promptTime+6)
+        let complete = [user, ending, summary].joined(separator: "\\n")
+        var recoveryEvidence: [[String: Any]] = []
+        for scenario in ["finished-before-compact", "active-original-clock", "new-prompt", "continued-request", "continued-user",
+                         "no-summary", "prevented-stop", "wrong-parent", "other-turn", "no-prompt-time", "pending-tool", "pending-input", "active-child"] {
+            let target = NativeController()
+            target.stateDir = ${JSON.stringify(dir)} + "/idle-compaction-" + scenario + "/state.d"
+            try FileManager.default.createDirectory(atPath: target.stateDir, withIntermediateDirectories: true)
+            let transcript = target.stateDir + "/transcript.jsonl"
+            var text = complete
+            if scenario == "continued-request" { text += "\\n" + record(["type": "api-request"], at: promptTime+7) }
+            if scenario == "continued-user" { text += "\\n" + record(["type": "user", "promptId": "new", "message": ["content": "Next"]], at: promptTime+7) }
+            if scenario == "no-summary" { text = user + "\\n" + ending }
+            if scenario == "prevented-stop" { text = user + "\\n" + ending + "\\n" + record(["type": "system", "subtype": "stop_hook_summary", "parentUuid": "final", "preventedContinuation": true], at: promptTime+6) }
+            if scenario == "wrong-parent" { text = user + "\\n" + ending + "\\n" + record(["type": "system", "subtype": "stop_hook_summary", "parentUuid": "other", "preventedContinuation": false], at: promptTime+6) }
+            if scenario == "other-turn" { text = text.replacingOccurrences(of: turn, with: "different-turn") }
+            try Data(text.utf8).write(to: URL(fileURLWithPath: transcript))
+            var value = object
+            let start = scenario == "active-original-clock" ? promptTime : compactTime
+            value["state"] = "compacting"; value["ts"] = compactTime; value["lastEvent"] = "PreCompact"
+            value["turnId"] = turn; value["transcript"] = transcript; value["startedAt"] = start
+            value["lastPromptAt"] = scenario == "no-prompt-time" ? 0 : scenario == "new-prompt" ? promptTime+7 : promptTime
+            value["taskRecord"] = ["state": "running", "turnId": turn, "startedAt": start, "completedAt": 0, "transcript": transcript]
+            value["statusFacts"] = ["main": ["state": "compacting", "turnId": turn, "startedAt": start],
+                "runningMainTools": scenario == "pending-tool" ? ["cmd": ["tool": "Bash"]] : [:],
+                "pendingUserInputs": scenario == "pending-input" ? ["q": ["turnId": turn]] : [:],
+                "subagents": scenario == "active-child" ? ["child": ["state": "running"]] : [:]] as [String: Any]
+            let path = URL(fileURLWithPath: target.statePathForSession(session.id))
+            let bytes = try JSONSerialization.data(withJSONObject: value); try bytes.write(to: path)
+            let loaded = NativeController.Session(json: value, id: session.id)
+            let effective = target.effectiveState(for: loaded, state: loaded.state, now: recoveryTime, codexRunning: false, claudeRunning: true)
+            check(effective.rawValue == (scenario == "finished-before-compact" ? "done" : "compacting"), scenario + " conservative compaction recovery")
+            if scenario == "finished-before-compact" {
+                check(target.effectiveState(for: loaded, state: loaded.state, now: compactTime+1800, codexRunning: false, claudeRunning: true) == .done,
+                      "old malformed compaction recovers before and after stale waiting threshold")
+            }
+            target.sessions = [session.id: loaded]; target.sessions[session.id]?.effectiveState = effective
+            target.notificationObservationStartedAt = promptTime-1
+            target.playCompletionSoundIfNeeded(); target.updateCompletionNotices(now: recoveryTime)
+            check(target.playedSounds.isEmpty && target.completionNotices.unread.isEmpty && target.completionNotices.banner == nil,
+                  scenario + " read recovery cannot authorize a sound unread or banner")
+            check(try Data(contentsOf: path) == bytes, scenario + " read overlay leaves state file bytes untouched")
+            recoveryEvidence.append(["scenario": scenario, "effectiveState": effective.rawValue, "candidate": loaded.idleCompactionCandidate])
+        }
+        try JSONSerialization.data(withJSONObject: recoveryEvidence, options: [.prettyPrinted, .sortedKeys])
+            .write(to: URL(fileURLWithPath: ${JSON.stringify(path.join(dir, "idle-compaction-read.json"))}))
         controller.sessions[session.id] = session
         let metadataURL = URL(fileURLWithPath: ${JSON.stringify(path.join(metadataRoot, "account", "org", host + ".json"))})
         try FileManager.default.createDirectory(at: metadataURL.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -10,7 +10,7 @@ const { resolveSessionSurface } = require("./lib/session-surface");
 const { shouldSuppressSession } = require("./lib/session-visibility");
 const { normalizeHookPayload, readSessionMeta } = require("./lib/transcript-session");
 const { readTaskRecord, readClaudeInterruption } = require("./lib/task-record");
-const { claudeSessionId, claudeSessionFields, providerFromArgs } = require("./lib/claude-hook-adapter");
+const { claudeSessionId, claudeSessionFields, providerFromArgs, canCompactClaudeMain } = require("./lib/claude-hook-adapter");
 const { adaptDesktopHook } = require("./lib/claude-hook-source");
 const { turnDispatchFor } = require("./lib/codex-dispatch-rules");
 const { activityForEvent } = require("./lib/session-activity-rules");
@@ -631,7 +631,8 @@ function applyStateForEvent(inputPayload, options = {}) {
         writeJsonAtomic(statePathFor(sessionId), currentState(facts, now));
         return true;
       }
-      if (!isActiveMainTurn(payload, facts, prev)) return false;
+      if (!isActiveMainTurn(payload, facts, prev) ||
+          (provider === "claude" && !canCompactClaudeMain(facts.main, prev.taskRecord))) return false;
       if (!startedAt) startedAt = now;
       facts = updateMain(facts, { state: "compacting", label: "Compacting", tool: toolName, turnId: turnIdFor(payload) || facts.main.turnId, startedAt });
       writeJsonAtomic(statePathFor(sessionId), currentState(facts, now));
@@ -677,7 +678,8 @@ function applyStateForEvent(inputPayload, options = {}) {
         writeJsonAtomic(statePathFor(sessionId), currentState(facts, now));
         return true;
       }
-      if (!isActiveMainTurn(payload, facts, prev)) return false;
+      if (!isActiveMainTurn(payload, facts, prev) ||
+          (provider === "claude" && !canCompactClaudeMain(facts.main, prev.taskRecord))) return false;
       const afterCompactNow = Date.now() / 1000;
       if (!startedAt) startedAt = afterCompactNow;
       facts = updateMain(facts, { state: "thinking", label: "Thinking", tool: toolName, turnId: turnIdFor(payload) || facts.main.turnId, startedAt });

@@ -204,6 +204,18 @@ records are unavailable, legacy hook timing remains the fallback.
 
 Claude timing uses the main `UserPromptSubmit` hook timestamp. Tool, permission,
 pending-input, subagent and compaction transitions preserve that origin.
+Idle Claude compaction, including manual `/compact`, does not create a task,
+restart timing or update completion/activity timestamps. Its compact-resume
+event also leaves an ended session unchanged. An unfinished turn still shows
+Running during compaction and retains its original timer.
+
+Malformed idle-compaction states written by older versions can settle to done
+from same-Prompt `end_turn` plus a successful matching stop-hook summary. This
+requires proof that compaction reset the task start, with no later main work or
+pending tools/input/agents. It is a display overlay: state-file bytes are left
+untouched and no sound, unread dot or completion notice is created. Missing
+proof follows the existing stale/liveness rules; a true running compaction is
+not inferred complete from an older transcript ending.
 
 Run `node scripts/verify-task-timing-e2e.js [state-file]` to replay task timing
 and compaction recovery in isolated state directories. The optional state

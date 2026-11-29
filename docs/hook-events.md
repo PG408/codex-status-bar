@@ -127,8 +127,8 @@ nested processes, first completion, metadata arrival and canonical migration.
 | `PermissionRequest` for `AskUserQuestion` | Ignored; the session stays in `needs_input`. |
 | `PostToolUseFailure` | Maps to `PostToolUse`, ending tool or permission state. |
 | `StopFailure` | Maps to main-thread `Stop`, clearing active work with a failed record and no completion sound. |
-| `PreCompact` | Shows compacting while preserving the main task origin. |
-| `SessionStart`, `source: compact` | Uses shared `PostCompact` handling; preserves the task origin and pending input. Claude has no `PostCompact` hook. |
+| `PreCompact` | Shows compacting only for an unfinished main turn, preserving its task origin. Idle/ended main facts or a terminal record for that turn veto the transition. |
+| `SessionStart`, `source: compact` | Uses shared `PostCompact` handling for unfinished turns; preserves the task origin and pending input. Idle/ended turns remain unchanged. Claude has no `PostCompact` hook. |
 | `SessionStart`, `source: startup` / `resume` | Uses lifecycle startup handling. |
 | `SubagentStart` / child tool events / `SubagentStop` | Uses shared subagent facts. Stops without a corresponding active child are ignored. |
 | `Stop` | Records a normal main completion. Known child agents remain visible when `background_tasks` is nonempty. |
@@ -137,6 +137,20 @@ nested processes, first completion, metadata arrival and canonical migration.
 `Edit`, `Write`, `MultiEdit`, and `NotebookEdit` display `Editing`. `Task` and
 `Agent` display `Subagent`; child lifecycle events still use shared aggregation.
 Other tools retain the existing labels and `Using tool` fallback.
+
+`PreCompact.trigger` can be `manual` or `auto`; neither is evidence of a new
+user turn. For Claude, the pure `canCompactClaudeMain` rule gates both compaction
+entry and resume. A finished turn keeps its exact state bytes, completion time,
+Prompt time and activity time. In particular, `/compact` while idle is treated
+as maintenance, without a running indicator or a completion notice. During an
+unfinished turn, either trigger retains the existing timer. Normal later Stop
+handling is unchanged; repeating Stop preserves the original completion key.
+Codex compaction handling and child-agent compaction are unchanged.
+
+`claude-idle-compaction.json` replays startup/idle maintenance, manual and auto
+compaction, resume, tool activity, normal completion and StopFailure. The Claude
+end-to-end verifier additionally checks the terminal-record veto and silent
+read recovery described in [Lifecycle](lifecycle.md).
 
 Claude main-thread ordinary tools are tracked in `statusFacts.runningMainTools`
 by `tool_use_id`. Each `PostToolUse` or `PostToolUseFailure` removes only its

@@ -20,6 +20,13 @@ function hasDesktopCLIId(desktopSession) {
   return desktopSession?.cliSessionId != null && desktopSession.cliSessionId !== "";
 }
 
+// 压缩是未结束轮次的维护过程；相同 turn ID 不代表该轮仍在运行。
+function canCompactClaudeMain(main = {}, taskRecord) {
+  if (!["thinking", "tool", "compacting", "permission", "needs_input"].includes(main.state)) return false;
+  const sameTask = taskRecord && (!taskRecord.turnId || taskRecord.turnId === main.turnId);
+  return !sameTask || !["completed", "interrupted", "failed"].includes(taskRecord.state);
+}
+
 function isClaudeCLIProcess(process) {
   return typeof process?.executable === "string" && path.basename(process.executable) === "claude";
 }
@@ -107,4 +114,4 @@ function claudeTranscriptSignal(object) {
 }
 
 module.exports = { adaptClaudeHook, claudeSessionId, claudeSessionFields, claudeTranscriptSignal, providerFromArgs,
-  hasDesktopCLIId, isClaudeCLIProcess, isDirectDesktopCLI, MAX_PROCESS_DEPTH };
+  hasDesktopCLIId, isClaudeCLIProcess, isDirectDesktopCLI, MAX_PROCESS_DEPTH, canCompactClaudeMain };

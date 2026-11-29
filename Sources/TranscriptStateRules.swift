@@ -21,6 +21,51 @@ struct TranscriptTurnSnapshot: Equatable {
 }
 
 enum TranscriptStateRules {
+    // 只恢复旧版 PreCompact 重启计时的形状；正常压缩继续使用原任务起点，不走此路径。
+    static func idleClaudeCompactionTerminalState(
+        in text: String, after promptTimestamp: Double, before compactTimestamp: Double, turnId: String
+    ) -> TranscriptTerminalState {
+        guard promptTimestamp > 0, compactTimestamp > promptTimestamp, !turnId.isEmpty else { return .none }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let seconds = ISO8601DateFormatter()
+        var currentTurn = ""
+        var candidate = ""
+        var completed = false
+        for line in text.split(separator: "\n") {
+            guard let data = String(line).data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+                candidate = ""; completed = false
+                continue
+            }
+            guard object["isSidechain"] as? Bool != true, object["isMeta"] as? Bool != true,
+                  object["isCompactSummary"] as? Bool != true,
+                  let date = object["timestamp"] as? String,
+                  let timestamp = (fractional.date(from: date) ?? seconds.date(from: date))?.timeIntervalSince1970,
+                  timestamp > promptTimestamp else { continue }
+            let prompt = object["promptId"] as? String ?? object["turnPromptId"] as? String ?? ""
+            if !prompt.isEmpty { currentTurn = prompt }
+            switch object["type"] as? String {
+            case "user", "api-request":
+                candidate = ""; completed = false
+            case "assistant":
+                candidate = ""; completed = false
+                if currentTurn == turnId, timestamp < compactTimestamp,
+                   let message = object["message"] as? [String: Any],
+                   message["stop_reason"] as? String == "end_turn" {
+                    candidate = object["uuid"] as? String ?? ""
+                }
+            case "system" where object["subtype"] as? String == "stop_hook_summary":
+                completed = !candidate.isEmpty && currentTurn == turnId && timestamp < compactTimestamp &&
+                    object["parentUuid"] as? String == candidate && object["preventedContinuation"] as? Bool == false
+                if !completed { candidate = "" }
+            default:
+                break
+            }
+        }
+        return completed ? .completed : .none
+    }
+
     static func terminalState(
         in text: String, after stateTimestamp: Double, provider: String = "codex", turnId: String = ""
     ) -> TranscriptTerminalState {
