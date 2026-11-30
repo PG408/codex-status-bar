@@ -31,7 +31,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     let sideChatRestingMenuHideAfter: TimeInterval = 5 * 60
     let statusIconWidth: CGFloat = 18
     let statusIconLeftInset: CGFloat = 1
-    let statusIconTextGap: CGFloat = 2
+    let statusIconTextGap: CGFloat = 5
     let statusIconTimerGap: CGFloat = 2
     let statusTextTimerGap: CGFloat = 6
     let statusTimerSafetyPadding: CGFloat = 1

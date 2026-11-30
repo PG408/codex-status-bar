@@ -118,7 +118,7 @@ ${block('        if defaults.object(forKey: "showSessionName") != nil {')}
     var menuIsOpen = false
     var statusAppearanceObservation: NSKeyValueObservation?
     var useInstalledIcons = false
-    let statusIconWidth: CGFloat = 18, statusIconLeftInset: CGFloat = 1, statusIconTextGap: CGFloat = 2,
+    let statusIconWidth: CGFloat = 18, statusIconLeftInset: CGFloat = 1, statusIconTextGap: CGFloat = 5,
         statusIconTimerGap: CGFloat = 2, statusTextTimerGap: CGFloat = 6, statusTimerSafetyPadding: CGFloat = 1, statusVerticalInset: CGFloat = 2
     var loads: [String] = []
     lazy var applicationIcons: ApplicationIconStore = {

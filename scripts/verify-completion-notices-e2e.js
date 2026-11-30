@@ -222,7 +222,7 @@ ${block("    struct StatusTitleLayout {")}
     var showTimer = false
     var showStatusText = false
     var normalRendered = false
-    let statusIconWidth: CGFloat = 18, statusIconLeftInset: CGFloat = 1, statusIconTextGap: CGFloat = 2,
+    let statusIconWidth: CGFloat = 18, statusIconLeftInset: CGFloat = 1, statusIconTextGap: CGFloat = 5,
         statusIconTimerGap: CGFloat = 2, statusTextTimerGap: CGFloat = 6, statusTimerSafetyPadding: CGFloat = 1, statusVerticalInset: CGFloat = 2
     func currentStatusTimer() -> String { "" }
     func synchronizeIconAnimation() {}

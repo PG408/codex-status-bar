@@ -26,8 +26,8 @@ icon-only layout. Timers retain their existing behavior for running work.
 
 `Session name` in Settings' Menu bar section defaults off and persists across
 app restarts. When enabled, the menu bar order is application icon, current lead
-session name, status text, timer. Each text segment has its own switch. Existing
-icon-to-text and text-to-text spacing is preserved; disabled segments leave no
+session name, status text, timer. Each text segment has its own switch.
+Icon-to-text spacing is 5pt; text-to-text spacing is preserved. Disabled segments leave no
 gap. Names use the same truncation as completion notices: at most 20 Unicode
 characters, with the last character replaced by `…` when truncated. The tooltip
 retains the full name. The name follows the same lead session as the icon and
