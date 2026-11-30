@@ -5,6 +5,8 @@
 // Never 语义丢失；快捷键冲突不显示；Reset/目录/录制入口断开；旧 Pet 偏好继续生效。
 // 截图验收风险：标签末字裁切、非 key 菜单开关失色、时间文字像素右边缘错位、组标题基线不齐、页脚分隔间距与圆心偏移。
 // 使用真实 writer、完整生产控制器和原生菜单视图；偏好、状态与报告全部放在临时 HOME。
+// 分组/排序风险：默认行为漂移、状态顺序被活动覆盖、目录合并回归、打开时重排、设置未持久化；
+// 对齐风险：把字段框当成文字起点、忽略单元格内边距、选中背景边界不同、Settings 标签重复内缩。
 const assert = require("assert/strict");
 const cp = require("child_process");
 const crypto = require("crypto");
@@ -130,6 +132,84 @@ ${controller}
         preferences.set(604800.0, forKey: "hideIdleAfter")
         preferences.set("pet", forKey: "iconStyle"); preferences.set("obsolete-pet", forKey: "selectedPetId")
         let c = StatusController()
+        func choose(_ view: SettingsPanelView, _ action: SettingsPanelAction, _ value: SettingsChoiceValue?,
+                    cancel: String? = nil, keyboard: Bool = false, accessibilityOption: Bool = false, onOpen: ((SettingsChoicePanel) -> Void)? = nil) {
+            func execute() {
+                let timer = Timer(timeInterval: 0.03, repeats: false) { _ in
+                    guard let popup = view.choicePanel, let window = view.window else {
+                        check(false, "choice panel appears while native menu tracks " + action.rawValue); view.dismissChoices(); return
+                    }
+                    let choices = SettingsPanelRules.choices(for: action)
+                    check(popup.choices == choices && popup.buttons.count == choices.count, "choice panel lists every option " + action.rawValue)
+                    let selected = SettingsPanelRules.selectedValue(for: action, state: c.settingsPanelState())
+                    check(popup.buttons.enumerated().filter { $0.element.state == .on }.map { choices[$0.offset].value } == [selected!],
+                          "choice panel checkmark matches current value " + action.rawValue)
+                    let anchor = view.buttons[action]!.frame
+                    let selectedRow = popup.buttons.first { $0.state == .on }!
+                    let desiredY = anchor.midY - selectedRow.frame.midY
+                    let clampedY = max(8, min(desiredY, view.bounds.height-8-popup.bounds.height))
+                    check(abs(popup.frame.minY-clampedY) < 0.01,
+                          "selected row overlaps value row or shifts only to fit edges " + action.rawValue)
+                    check(abs((popup.frame.minY+selectedRow.frame.midY)-anchor.midY) < 0.01 || abs(desiredY-clampedY) > 0,
+                          "selected option is vertically aligned whenever space permits " + action.rawValue)
+                    check(popup.buttons.allSatisfy { CompactMenuText.width($0.title, font: $0.font!) <= $0.bounds.width-32 }
+                        && popup.frame.minX >= 0 && popup.frame.maxX <= view.bounds.width && popup.frame.minY >= 0 && popup.frame.maxY <= view.bounds.height,
+                          "option text fits panel and panel fits unchanged Settings width " + action.rawValue)
+                    check(popup.buttons.allSatisfy { !$0.isFlipped }, "CoreText choice labels use upright drawing coordinates " + action.rawValue)
+                    let backing = popup.bitmapImageRepForCachingDisplay(in: popup.bounds)!
+                    popup.cacheDisplay(in: popup.bounds, to: backing)
+                    let sx = CGFloat(backing.pixelsWide)/popup.bounds.width, sy = CGFloat(backing.pixelsHigh)/popup.bounds.height
+                    check(backing.colorAt(x: Int(2*sx), y: Int(16*sy))!.alphaComponent > 0.99,
+                          "option panel has opaque backing over underlying settings " + action.rawValue)
+                    check(view.buttons[action]!.accessibilityRole() == .popUpButton && popup.buttons.allSatisfy { $0.accessibilityLabel() == $0.title },
+                          "selection trigger and options retain accessible roles and labels " + action.rawValue)
+                    onOpen?(popup)
+                    func key(_ code: UInt16, _ text: String) {
+                        NSApp.postEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                            windowNumber: window.windowNumber, context: nil, characters: text, charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)!, atStart: false)
+                    }
+                    if cancel == "escape" { key(53, "\\u{1b}"); return }
+                    let point: NSPoint
+                    if cancel == "outside" { point = view.convert(NSPoint(x: 2, y: 2), to: nil) }
+                    else {
+                        let index = choices.firstIndex { $0.value == value }!
+                        if accessibilityOption { check(popup.buttons[index].accessibilityPerformPress(), "accessible option press selects value " + action.rawValue); return }
+                        if keyboard {
+                            let steps = (index-popup.focusedIndex+choices.count)%choices.count
+                            for _ in 0..<steps { key(125, "\\u{f701}") }
+                            key(36, "\\r"); return
+                        }
+                        let button = popup.buttons[index]
+                        point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+                    }
+                    for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                        NSApp.postEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+                    }
+                }
+                RunLoop.main.add(timer, forMode: .eventTracking)
+                if keyboard { check(view.buttons[action]!.accessibilityPerformPress(), "accessible activation opens choice " + action.rawValue) }
+                else { view.buttons[action]!.performClick(nil) }
+                timer.invalidate()
+                check(view.choicePanel == nil && view.window?.isVisible == true, "choice closes while Settings stays visible " + action.rawValue)
+            }
+            if view.window?.isVisible == true { execute(); return }
+            let menu = NSMenu(); menu.autoenablesItems = false
+            let item = NSMenuItem(); item.view = view; menu.addItem(item)
+            let observer = TrackingObserver(); menu.delegate = observer
+            let open = Timer(timeInterval: 0.03, repeats: false) { _ in
+                execute(); check(!observer.closed, "selection does not cancel tracked parent menu " + action.rawValue)
+                menu.cancelTrackingWithoutAnimation()
+            }
+            let failsafe = Timer(timeInterval: 2, repeats: false) { _ in view.dismissChoices(); menu.cancelTrackingWithoutAnimation() }
+            RunLoop.main.add(open, forMode: .eventTracking); RunLoop.main.add(failsafe, forMode: .eventTracking)
+            menu.popUp(positioning: nil, at: NSPoint(x: 500, y: 500), in: nil)
+            failsafe.invalidate()
+        }
+        check(c.menuGrouping == .project && c.menuSorting == .prompt, "missing preferences retain project and recent-input defaults")
+        preferences.set("invalid", forKey: "sessionMenuGrouping"); preferences.set("invalid", forKey: "sessionMenuSorting")
+        check(StatusController().menuGrouping == .project && StatusController().menuSorting == .prompt, "invalid grouping and sort preferences fall back to defaults")
+        preferences.removeObject(forKey: "sessionMenuGrouping"); preferences.removeObject(forKey: "sessionMenuSorting")
         c.menuNeedsUpdate(c.statusMenu)
         let done = ids["done"]!
         c.completionNotices.unread[done] = UnreadCompletion(turnId: c.sessions[done]!.notificationTurnId, completedAt: ${now})
@@ -163,16 +243,38 @@ ${controller}
             let value = action == .timer ? restored.timer : action == .sessionName ? restored.sessionName : action == .statusText ? restored.statusText : restored.sounds
             check(control.state == (saved ? .on : .off) && value == saved, "native switch applies and persists " + key)
         }
-        for _ in SettingsPanelRules.noticeOptions {
-            panel.buttons[.noticeDuration]!.performClick(nil)
+        for option in SettingsPanelRules.noticeOptions.reversed() {
+            choose(panel, .noticeDuration, .seconds(option.value))
             let saved = preferences.double(forKey: "completionNoticeDuration")
-            check(StatusController().completionNoticeDuration == saved && panel.buttons[.noticeDuration]!.title == SettingsPanelRules.title(for: saved, options: SettingsPanelRules.noticeOptions) + " ↻", "notice cycle persists " + String(saved))
+            check(StatusController().completionNoticeDuration == option.value && saved == option.value && panel.buttons[.noticeDuration]!.title == option.title, "notice choice persists " + String(saved))
         }
-        for _ in SettingsPanelRules.idleOptions {
-            panel.buttons[.hideIdle]!.performClick(nil)
+        for option in SettingsPanelRules.idleOptions {
+            choose(panel, .hideIdle, .seconds(option.value))
             let saved = preferences.double(forKey: "hideIdleAfter")
-            check(c.hideIdleAfter == saved && panel.buttons[.hideIdle]!.title == SettingsPanelRules.title(for: saved, options: SettingsPanelRules.idleOptions) + " ↻", "idle cycle persists " + String(saved))
+            check(c.hideIdleAfter == option.value && saved == option.value && panel.buttons[.hideIdle]!.title == option.title, "idle choice persists " + String(saved))
         }
+        let openingOrder = c.displayedSections
+        for grouping in SessionMenuGrouping.allCases {
+            choose(panel, .grouping, .grouping(grouping))
+            let restored = StatusController()
+            check(restored.menuGrouping == c.menuGrouping && preferences.string(forKey: "sessionMenuGrouping") == c.menuGrouping.rawValue
+                && c.menuGrouping == grouping && panel.buttons[.grouping]!.title == c.menuGrouping.title, "Group by choice applies and persists " + c.menuGrouping.rawValue)
+            check(c.displayedSections == openingOrder, "grouping setting waits for next opening")
+        }
+        for sorting in SessionMenuSort.allCases {
+            choose(panel, .sorting, .sorting(sorting), keyboard: true)
+            check(StatusController().menuSorting == c.menuSorting && preferences.string(forKey: "sessionMenuSorting") == c.menuSorting.rawValue,
+                  "Sort by keyboard choice applies and persists " + c.menuSorting.rawValue)
+            check(c.displayedSections == openingOrder, "sort setting waits for next opening")
+        }
+        for action in [SettingsPanelAction.noticeDuration, .hideIdle, .grouping, .sorting] {
+            for cancel in ["escape", "outside"] {
+                let before = preferences.values()
+                choose(panel, action, nil, cancel: cancel)
+                check(NSDictionary(dictionary: preferences.values()).isEqual(to: before), cancel + " cancels without preference changes " + action.rawValue)
+            }
+        }
+        choose(panel, .grouping, .grouping(.project), accessibilityOption: true); choose(panel, .sorting, .sorting(.prompt))
         panel.buttons[.shortcut]!.performClick(nil)
         check(c.shortcutRequests == 1, "Shortcut opens existing recorder entry")
         c.shortcutRegistered = false; panel.configure(c.settingsPanelState())
@@ -190,6 +292,25 @@ ${controller}
             let converted = image.converting(to: .sRGB, renderingIntent: .default) ?? image
             converted.size = image.size
             return converted
+        }
+        func saveChoiceScreenshot(_ view: NSView, _ filename: String) {
+            let raw = bitmap(view)
+            let image = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: raw.pixelsWide, pixelsHigh: raw.pixelsHigh,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+            image.size = view.bounds.size
+            var background = NSColor.windowBackgroundColor
+            view.effectiveAppearance.performAsCurrentDrawingAppearance { background = NSColor.windowBackgroundColor.usingColorSpace(.sRGB)! }
+            let bytes = image.bitmapData!
+            for y in 0..<raw.pixelsHigh { for x in 0..<raw.pixelsWide {
+                let color = raw.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!, alpha = raw.colorAt(x: x, y: y)!.alphaComponent
+                let offset = y*image.bytesPerRow+x*4
+                for (index, pair) in [(color.redComponent, background.redComponent), (color.greenComponent, background.greenComponent), (color.blueComponent, background.blueComponent)].enumerated() {
+                    bytes[offset+index] = UInt8(max(0, min(255, ((pair.0*alpha+pair.1*(1-alpha))*255).rounded())))
+                }
+                bytes[offset+3] = 255
+            } }
+            try! image.retagging(with: .sRGB)!.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: directory+"/"+filename))
+            evidence.append(["file": filename, "width": view.bounds.width, "height": view.bounds.height])
         }
         func close(_ a: NSColor, _ b: NSColor) -> Bool {
             let a = a.usingColorSpace(.sRGB)!, b = b.usingColorSpace(.sRGB)!
@@ -236,18 +357,26 @@ ${controller}
             let sx = view.bounds.width / CGFloat(image.pixelsWide), sy = view.bounds.height / CGFloat(image.pixelsHigh)
             return (NSRect(x: CGFloat(minX)*sx, y: CGFloat(minY)*sy, width: CGFloat(maxX-minX+1)*sx, height: CGFloat(maxY-minY+1)*sy), count)
         }
+        func textInset(_ field: NSTextField) -> CGFloat {
+            (field.cell!.cellSize.width - (field.stringValue as NSString).size(withAttributes: [.font: field.font!]).width) / 2
+        }
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
         let initialFiles = try FileManager.default.contentsOfDirectory(atPath: c.stateDir).filter { $0.hasSuffix(".json") }
         let initialStates = try Dictionary(uniqueKeysWithValues: initialFiles.map {
             ($0, try Data(contentsOf: URL(fileURLWithPath: c.stateDir + "/" + $0)))
         })
         let mixedNames = ["run": "[CC] agent-status-bar", "auth": "权限 Auth test", "input": "输入 Input 需要确认",
             "done": "Unread 完成需读", "recent": "A normal title with words", "minutes": "CLI mixed 中英文"]
+        let groupKeys = ["run", "auth", "input", "done", "recent", "minutes"]
+        let groupProjects = ["run": "Beta", "auth": "Alpha", "input": "Alpha", "done": "Beta", "recent": "Gamma", "minutes": "Gamma"]
+        let activityRanks = ["run": 20, "auth": 10, "input": 30, "done": 60, "recent": 40, "minutes": 50]
         func scenarioName(_ key: String, _ scenario: String) -> String {
             if scenario == "user-title" { return "[CC] agent-status-bar" }
-            if scenario == "mixed" { return mixedNames[key] ?? "Short title" }
+            if scenario == "mixed" || scenario.hasPrefix("group-") { return mixedNames[key] ?? "Short title" }
             return "Review"
         }
-        for scenario in ["long", "summary", "mixed", "user-title", "short"] {
+        for scenario in ["long", "summary", "mixed", "user-title", "short", "group-project-prompt", "group-project-activity",
+                         "group-status-prompt", "group-status-activity", "group-none-prompt", "group-none-activity"] {
             if scenario != "long" {
                 let files = try FileManager.default.contentsOfDirectory(atPath: c.stateDir).filter { $0.hasSuffix(".json") }
                 for file in files { try FileManager.default.removeItem(atPath: c.stateDir + "/" + file) }
@@ -257,7 +386,14 @@ ${controller}
                     if scenario == "user-title" && file != ids["run"]! + ".json" { continue }
                     var value = try JSONSerialization.jsonObject(with: data) as! [String: Any]
                     let key = ids.first { $0.value + ".json" == file }!.key
+                    if scenario.hasPrefix("group-") && !groupKeys.contains(key) { continue }
                     value["threadName"] = scenarioName(key, scenario); value["project"] = "app"
+                    if scenario.hasPrefix("group-") {
+                        value["project"] = groupProjects[key]!
+                        value["lastPromptAt"] = Date().timeIntervalSince1970 - 100 + Double(60-groupKeys.firstIndex(of: key)!*10)
+                        value["lastActivityAt"] = Date().timeIntervalSince1970 - 100 + Double(activityRanks[key]!)
+                        value["ts"] = Date().timeIntervalSince1970
+                    }
                     if scenario == "mixed" && key == "minutes" { value["entrypoint"] = "cli"; value["termProgram"] = "Apple_Terminal" }
                     try JSONSerialization.data(withJSONObject: value).write(to: url, options: .atomic)
                 }
@@ -269,13 +405,39 @@ ${controller}
                     value["title"] = scenarioName(value["cliSessionId"] as? String ?? "", scenario)
                     try JSONSerialization.data(withJSONObject: value).write(to: url, options: .atomic)
                 }
+                if scenario.hasPrefix("group-") {
+                    let parts = scenario.split(separator: "-")
+                    let grouping = SessionMenuGrouping(rawValue: String(parts[1]))!, sorting = SessionMenuSort(rawValue: String(parts[2]))!
+                    let settings = c.makeSettingsPanel()
+                    choose(settings, .grouping, .grouping(grouping))
+                    choose(settings, .sorting, .sorting(sorting))
+                }
                 c.menuDidClose(c.statusMenu); c.menuNeedsUpdate(c.statusMenu)
-                if scenario == "summary" || scenario == "mixed" { c.completionNotices.unread[done] = UnreadCompletion(turnId: c.sessions[done]!.notificationTurnId, completedAt: ${now}) }
+                if scenario == "summary" || scenario == "mixed" || scenario.hasPrefix("group-") { c.completionNotices.unread[done] = UnreadCompletion(turnId: c.sessions[done]!.notificationTurnId, completedAt: ${now}) }
                 c.menuDidClose(c.statusMenu); c.menuNeedsUpdate(c.statusMenu)
+            }
+            if scenario.hasPrefix("group-") {
+                let prompt = c.menuSorting == .prompt
+                let expected: [[String]]
+                switch c.menuGrouping {
+                case .project: expected = prompt ? [["run", "done"], ["auth", "input"], ["recent", "minutes"]]
+                    : [["done", "run"], ["minutes", "recent"], ["input", "auth"]]
+                case .status: expected = prompt ? [["auth", "input"], ["run"], ["done"], ["recent", "minutes"]]
+                    : [["input", "auth"], ["run"], ["done"], ["minutes", "recent"]]
+                case .none: expected = [prompt ? groupKeys : ["done", "minutes", "recent", "input", "run", "auth"]]
+                }
+                check(c.displayedSections.map(\\.ids) == expected.map { $0.map { ids[$0]! } }, scenario + " actual production six-way grouping and sorting result")
+                if c.menuGrouping == .status {
+                    check(c.displayedSections.map(\\.title) == ["Needs You", "Running", "Done", "Other"], scenario + " fixed state group order")
+                    let onlyDone = c.menuSnapshots(c.visibleMenuSessions()).filter { $0.id == done }
+                    check(SessionMenuRules.sections(onlyDone, grouping: .status, sort: c.menuSorting).map(\\.title) == ["Done"], "status grouping omits empty groups")
+                }
+                check(c.statusMenu.items.compactMap { $0.view as? SessionGroupHeaderView }.count == (c.menuGrouping == .none ? 0 : expected.count),
+                      scenario + " flat mode removes only group headers")
             }
             if scenario == "summary" {
                 let views = (c.statusMenu.items.first!.view as! SessionSummaryView).subviews
-                let tagsWidth = 22 + views.map { $0.frame.width }.reduce(0, +) + CGFloat(views.count-1)*6 + 14
+                let tagsWidth = SessionMenuRules.contentInset + views.map { $0.frame.width }.reduce(0, +) + CGFloat(views.count-1)*6 + 14
                 check(views.count == 4 && c.sessionMenuWidth == ceil(tagsWidth) && c.sessionMenuWidth > 260 && c.sessionMenuWidth < 560,
                       "four summary tags determine width when all titles are short")
             }
@@ -348,14 +510,18 @@ ${controller}
                 let timer = Timer(timeInterval: 0.15, repeats: false) { _ in
                     @MainActor func verifyFrozenLayout() {
                         let frozen = c.sessionMenuWidth, timeWidth = c.sessionMenuTimeWidth
+                        let openingOrder = c.displayedSections
                         let window = target.items.compactMap(\\.view).first?.window
                         let original = c.sessions[ids["run"]!]!
                         var changed = original
                         changed.threadName = String(repeating: "W", count: 200)
                         changed.mainStartedAt = Date().timeIntervalSince1970 - 35999
                         changed.startedAt = changed.mainStartedAt
+                        changed.lastPromptAt = Date().timeIntervalSince1970 + 100
+                        changed.lastActivityAt = changed.lastPromptAt
                         c.sessions[changed.id] = changed
                         c.refreshOpenMenuRows(codexRunning: true)
+                        check(c.displayedSections == openingOrder, theme + " " + scenario + " prompt activity and state changes preserve open order")
                         if let row = c.sessionMenuItems.first(where: { $0.id == changed.id })?.item.view as? SessionRowView {
                             let time = row.subviews.compactMap { $0 as? NSTextField }[1]
                             let full = CompactMenuTextField(labelWithString: time.stringValue)
@@ -373,17 +539,52 @@ ${controller}
                             && target.items.compactMap(\\.view).allSatisfy { $0.frame.width == frozen } && window?.contentView?.bounds.width == frozen,
                             theme + " title timer state and summary refresh keep opened menu width frozen " + scenario)
                         let summary = target.items.first!.view as! SessionSummaryView
-                        check(summary.subviews.allSatisfy { $0.frame.minX >= 22 && $0.frame.maxX <= frozen-14 },
+                        check(summary.subviews.allSatisfy { $0.frame.minX >= SessionMenuRules.contentInset && $0.frame.maxX <= frozen-14 },
                               theme + " new summary labels remain within frozen width " + scenario)
                         c.sessions[original.id] = original; c.refreshOpenMenuRows(codexRunning: true)
+                        if scenario.hasPrefix("group-") {
+                            var arrived = original
+                            arrived.id = "arrived"; arrived.sessionId = "arrived"
+                            c.indexedSessionIds.insert(arrived.id); c.sessions[arrived.id] = arrived
+                            c.refreshOpenMenuRows(codexRunning: true)
+                            let beforeIds = openingOrder.flatMap(\\.ids)
+                            let afterIds = c.sessionMenuItems.map(\\.id)
+                            check(afterIds.contains("arrived") && afterIds.filter { $0 != "arrived" } == beforeIds,
+                                  theme + " " + scenario + " newly visible row preserves existing relative order")
+                            c.sessions["arrived"] = nil; c.indexedSessionIds.remove("arrived")
+                            let restingId = ids["recent"]!, resting = c.sessions[ids["recent"]!]!
+                            c.sessions[restingId]?.lastActivityAt = Date().timeIntervalSince1970 - 604801
+                            c.refreshOpenMenuRows(codexRunning: true)
+                            check(c.sessionMenuItems.map(\\.id) == beforeIds.filter { $0 != restingId },
+                                  theme + " " + scenario + " idle visibility still removes expired row without reordering others")
+                            c.sessions[restingId] = resting; c.refreshOpenMenuRows(codexRunning: true)
+                        }
                     }
                     if click, let view = target.items.first?.view as? SettingsPanelView {
                         let before = c.completionNoticeDuration
-                        view.buttons[.noticeDuration]!.performClick(nil)
-                        check(c.completionNoticeDuration != before && !observer.closed, theme + " cycle control applies inside tracking menu without closing it")
+                        let option = SettingsPanelRules.noticeOptions.first { $0.value != before }!
+                        choose(view, .noticeDuration, .seconds(option.value))
+                        check(c.completionNoticeDuration == option.value && !observer.closed, theme + " option selection applies inside tracking menu without closing it")
                     }
                     if let content = target.items.compactMap(\\.view).first?.window?.contentView {
                         if !click {
+                            let native = descendants(content).compactMap { $0 as? NSTextField }.filter { ["Settings", "Quit Agent Status Bar"].contains($0.stringValue) }
+                            let starts = native.map { $0.convert($0.bounds, to: content).minX + textInset($0) }
+                            check(starts.count == 2 && starts.allSatisfy { abs($0-SessionMenuRules.contentInset) < 0.01 },
+                                  theme + " " + scenario + " measured native title origins equal shared content inset")
+                            measurements.append(["theme": theme, "scenario": scenario, "nativeTitleOrigins": starts])
+                            let summary = target.items.first!.view as! SessionSummaryView
+                            check(summary.subviews.first!.frame.minX == starts[0], theme + " summary edge aligns with native title origin")
+                            for item in target.items {
+                                if let group = item.view as? SessionGroupHeaderView {
+                                    let field = group.subviews.compactMap { $0 as? CompactMenuTextField }.first!
+                                    check(field.frame.minX + CompactMenuText.horizontalInset == starts[0], theme + " project or state heading aligns with native title")
+                                }
+                                if let header = item.view as? MenuSectionHeaderView {
+                                    let field = header.subviews.compactMap { $0 as? NSTextField }.first!
+                                    check(field.frame.minX + textInset(field) == starts[0], theme + " Sessions heading aligns with native title")
+                                }
+                            }
                             c.sessionMenuWidth = content.bounds.width - 0.5
                             c.reconcileMenuWidth(target)
                             check(c.sessionMenuWidth == content.bounds.width,
@@ -392,6 +593,8 @@ ${controller}
                                 let row = item.view as! SessionRowView
                                 row.layoutSubtreeIfNeeded()
                                 let title = row.subviews.compactMap { $0 as? NSTextField }[0]
+                                check(row.subviews.compactMap { $0 as? NSImageView }.first!.frame.minX == starts[0],
+                                      theme + " source icon frame aligns with native title " + id)
                                 check(row.bounds.width == c.sessionMenuWidth && row.bounds.width == content.bounds.width,
                                       theme + " " + scenario + " actual tracked menu and row bounds share width " + id)
                                 if scenario != "long" {
@@ -401,6 +604,26 @@ ${controller}
                             }
                         }
                         if let view = target.items.first?.view as? SettingsPanelView {
+                            for action in [SettingsPanelAction.noticeDuration, .hideIdle, .grouping, .sorting] {
+                                let value = view.buttons[action] as! SettingsValueButton
+                                value.layoutSubtreeIfNeeded()
+                                let pixels = ink(value.indicator)
+                                // NSBitmapImageRep 原点在左上，值按钮原点在左下。
+                                let symbolY = value.indicator.frame.maxY-pixels.bounds.midY
+                                check(value.indicator.image != nil && pixels.pixels > 0 && pixels.bounds.height <= 10,
+                                      theme + " value uses small rendered SF Symbol " + action.rawValue)
+                                check(abs(symbolY-value.valueInkCenterY) <= 0.75,
+                                      theme + " SF Symbol pixels align to value text visual center " + action.rawValue)
+                                check(value.indicator.contentTintColor == .secondaryLabelColor && !value.title.contains("⌄"),
+                                      theme + " indicator uses secondary color without text chevron " + action.rawValue)
+                                let indicatorPoint = value.convert(NSPoint(x: value.indicator.frame.midX, y: value.indicator.frame.midY), to: view)
+                                check(value.hitTest(indicatorPoint) === value, theme + " clicking SF Symbol targets value button " + action.rawValue)
+                                measurements.append(["theme": theme, "setting": action.rawValue, "symbolCenterY": symbolY,
+                                    "textCenterY": value.valueInkCenterY, "symbolHeight": pixels.bounds.height])
+                            }
+                            let labels = view.subviews.compactMap { $0 as? NSTextField }.filter { ["Menu bar", "Timer", "Notices", "List", "Group by", "Sort by"].contains($0.stringValue) }
+                            check(labels.count == 6 && labels.allSatisfy { abs($0.frame.minX+textInset($0)-SessionMenuRules.contentInset) < 0.01 },
+                                  theme + " Settings headings and option labels share native text origin")
                             check(content.window?.isKeyWindow == false, theme + " settings is tested in non-key menu window")
                             var accent = NSColor.controlAccentColor
                             view.effectiveAppearance.performAsCurrentDrawingAppearance { accent = NSColor.controlAccentColor.usingColorSpace(.sRGB)! }
@@ -459,16 +682,116 @@ ${controller}
                 target.popUp(positioning: nil, at: NSPoint(x: 500, y: 500), in: nil)
             }
             capture(menu, filename: "menu-" + scenario + "-" + theme + ".png", click: false)
-            if scenario == "long" {
+            if scenario == "long" || scenario == "group-none-activity" {
                 let settings = menu.items.first { $0.title == "Settings" }!.submenu!
-                capture(settings, filename: "settings-" + theme + ".png", click: true)
+                capture(settings, filename: (scenario == "long" ? "settings-" : "settings-group-options-") + theme + ".png", click: true)
             }
         }
+        }
+        for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+            let referenceMenu = NSMenu(); referenceMenu.autoenablesItems = false
+            referenceMenu.appearance = NSAppearance(named: appearance)
+            let anchor = NSMenuItem(); anchor.view = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 1))
+            anchor.isEnabled = false; referenceMenu.addItem(anchor)
+            let native = NSMenuItem(title: "Settings", action: nil, keyEquivalent: "")
+            referenceMenu.addItem(native)
+            let move = Timer(timeInterval: 0.05, repeats: false) { _ in
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: anchor.view!.window!.windowNumber, context: nil, characters: "\\u{f701}", charactersIgnoringModifiers: "\\u{f701}", isARepeat: false, keyCode: 125)!
+                NSApp.postEvent(event, atStart: false)
+            }
+            let sample = Timer(timeInterval: 0.2, repeats: false) { _ in
+                check(referenceMenu.highlightedItem === native, theme + " keyboard selects real native menu item")
+                let content = anchor.view!.window!.contentView!, image = bitmap(anchor.view!.window!.contentView!)
+                var left = image.pixelsWide, right = -1
+                for y in 0..<image.pixelsHigh { for x in 0..<image.pixelsWide {
+                    let pixel = image.colorAt(x: x, y: y)!.usingColorSpace(.sRGB)!
+                    if pixel.alphaComponent > 0.9 && pixel.blueComponent-pixel.redComponent > 0.25 && pixel.blueComponent-pixel.greenComponent > 0.15 {
+                        left = min(left, x); right = max(right, x)
+                    }
+                } }
+                let scale = CGFloat(image.pixelsWide)/content.bounds.width
+                let nativeLeft = CGFloat(left)/scale, nativeRight = content.bounds.width-CGFloat(right+1)/scale
+                check(right >= left && nativeLeft == SessionMenuRules.selectionInset && nativeRight == SessionMenuRules.selectionInset,
+                      theme + " native selected pixels measure five-point symmetric highlight insets")
+                let row = SessionRowView(id: "selection-alignment", width: 300)
+                row.configure(name: "Selection", timer: "1m", provider: "codex", sourceIcon: nil, status: SessionMenuRules.status(state: "thinking"), isCLI: false)
+                row.setHover(true); row.layoutSubtreeIfNeeded()
+                let selected = row.subviews.compactMap { $0 as? NSVisualEffectView }.first!
+                check(selected.frame.minX == nativeLeft && 300-selected.frame.maxX == nativeRight,
+                      theme + " session selection uses measured native left and right bounds")
+                measurements.append(["theme": theme, "nativeSelectionLeft": nativeLeft, "nativeSelectionRight": nativeRight])
+                referenceMenu.cancelTrackingWithoutAnimation()
+            }
+            RunLoop.main.add(move, forMode: .eventTracking); RunLoop.main.add(sample, forMode: .eventTracking)
+            referenceMenu.popUp(positioning: nil, at: NSPoint(x: 500, y: 500), in: nil)
+        }
+        for (theme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+            c.menuDidClose(c.statusMenu); c.menuNeedsUpdate(c.statusMenu)
+            let root = c.statusMenu; root.appearance = NSAppearance(named: appearance)
+            let entry = root.items.first { $0.title == "Settings" }!, settings = root.items.first { $0.title == "Settings" }!.submenu!
+            let view = settings.items.first!.view as! SettingsPanelView
+            settings.appearance = root.appearance; view.appearance = root.appearance
+            let rootObserver = TrackingObserver(), settingsObserver = TrackingObserver()
+            root.delegate = rootObserver; settings.delegate = settingsObserver
+            func postArrow(_ code: UInt16, _ character: String) {
+                NSApp.postEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: root.items.compactMap(\\.view).first!.window!.windowNumber, context: nil, characters: character, charactersIgnoringModifiers: character, isARepeat: false, keyCode: code)!, atStart: false)
+            }
+            let highlight = Timer(timeInterval: 0.04, repeats: false) { _ in postArrow(1, "s") }
+            let expand = Timer(timeInterval: 0.08, repeats: false) { _ in postArrow(124, "\\u{f703}") }
+            let exercise = Timer(timeInterval: 0.2, repeats: false) { _ in
+                check(view.window?.isVisible == true && !rootObserver.closed, theme + " real first-level Settings submenu is expanded")
+                guard view.window?.isVisible == true else { root.cancelTrackingWithoutAnimation(); return }
+                // 最长选项列表选首项时会触及底边，用真实 Hide idle 行覆盖整体上移。
+                choose(view, .hideIdle, .seconds(300))
+                let order = c.displayedSections
+                choose(view, .sorting, .sorting(.prompt))
+                saveChoiceScreenshot(view, "choices-collapsed-"+theme+".png")
+                for action in [SettingsPanelAction.noticeDuration, .hideIdle, .grouping, .sorting] {
+                    let current = SettingsPanelRules.selectedValue(for: action, state: c.settingsPanelState())!
+                    choose(view, action, current, onOpen: { popup in
+                        check(popup.window === view.window && view.window?.isKeyWindow == false, theme + " choice panel stays inside tracked non-key Settings menu")
+                        if action == .hideIdle {
+                            check(abs(popup.frame.maxY-(view.bounds.maxY-8)) < 0.01,
+                                  theme + " bottom setting moves whole option panel up without clipping")
+                        }
+                        saveChoiceScreenshot(view, "choices-"+action.rawValue+"-"+theme+".png")
+                    })
+                    check(!rootObserver.closed && !settingsObserver.closed && view.window?.isVisible == true,
+                          theme + " choosing " + action.rawValue + " keeps first-level and Settings menus open")
+                }
+                let topButton = view.buttons[.grouping]!, savedFrame = view.buttons[.grouping]!.frame
+                topButton.frame.origin.y = 8
+                choose(view, .grouping, .grouping(c.menuGrouping), onOpen: { popup in
+                    check(abs(popup.frame.minY-8) < 0.01, theme + " top edge shifts whole panel down without clipping")
+                })
+                topButton.frame = savedFrame
+                for cancel in ["escape", "outside"] {
+                    let before = preferences.values()
+                    choose(view, .grouping, nil, cancel: cancel)
+                    check(!rootObserver.closed && !settingsObserver.closed && NSDictionary(dictionary: preferences.values()).isEqual(to: before),
+                          theme + " " + cancel + " cancels only choice panel in real menu chain")
+                }
+                let restingId = ids["recent"]!, resting = c.sessions[ids["recent"]!]!, idleBefore = c.hideIdleAfter
+                c.sessions[restingId]?.lastActivityAt = Date().timeIntervalSince1970 - 1000
+                choose(view, .hideIdle, .seconds(300))
+                check(!rootObserver.closed && !settingsObserver.closed && !c.sessionMenuItems.contains { $0.id == restingId },
+                      theme + " hide-idle selection updates real first-level rows without closing either menu")
+                c.sessions[restingId] = resting; choose(view, .hideIdle, .seconds(idleBefore))
+                choose(view, .grouping, .grouping(c.menuGrouping == .project ? .status : .project))
+                check(c.displayedSections == order, theme + " live selection preserves first-level frozen order until reopening")
+                root.cancelTrackingWithoutAnimation()
+            }
+            let failsafe = Timer(timeInterval: 15, repeats: false) { _ in view.dismissChoices(); root.cancelTrackingWithoutAnimation() }
+            for timer in [highlight, expand, exercise, failsafe] { RunLoop.main.add(timer, forMode: .eventTracking) }
+            root.popUp(positioning: nil, at: NSPoint(x: 400, y: 500), in: nil)
+            failsafe.invalidate()
         }
         let resetPanel = c.makeSettingsPanel(); resetPanel.buttons[.reset]!.performClick(nil)
         check(c.sessions.isEmpty && c.stateFileNames().isEmpty && c.completionNotices.unread.isEmpty, "Reset retains existing direct cleanup semantics in temporary state folder")
         let report: [String: Any] = ["checks": checks, "screenshots": evidence, "measurements": measurements, "passed": !checks.contains { $0["passed"] as? Bool == false },
-            "controlMode": "cycle", "popupProbe": "Embedded popup did not expand or apply a choice; native UI inspection timed out; cycle fallback used."]
+            "controlMode": "in-menu-choice-panel"]
         try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: URL(fileURLWithPath: directory + "/report.json"))
         if checks.contains(where: { $0["passed"] as? Bool == false }) { exit(1) }
     }

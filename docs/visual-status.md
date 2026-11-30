@@ -143,16 +143,17 @@ State text and timers derive from the same session state.
 
 ## Menu Row Status
 
-Rows and project groups sort newest Prompt first, using persisted `lastPromptAt`
+By default, rows and project groups sort newest Prompt first, using persisted `lastPromptAt`
 and legacy `ts` fallback, without status priority. Fixed directories and nested
-merging remain in use. There is no separate Needs You section. Permission titles
+merging remain in use with Project grouping. Status grouping adds its Needs You
+category; other modes have no separate attention section. Permission titles
 have a red `hand.raised.fill`; input titles have an orange
 `questionmark.bubble.fill`. Both retain color and gain a white halo when selected.
 
 The content-sized menu begins with colored labels for visible Running (blue), Done
 (green), Needs auth (red) and Needs input (orange), omitting zero counts, or
 `All idle`. All visible sessions, including permission and input requests, share
-the project groups.
+the chosen grouping. Project grouping and Recent input sorting remain defaults.
 
 | Row element | Rule |
 |---|---|
@@ -163,7 +164,25 @@ the project groups.
 | Surface | Only terminal sessions display `CLI`; desktop surface badges are omitted. |
 | Hover | System selection material and selected menu text color in either appearance. Dots keep their state color and receive a white 1.5pt ring; unselected rows use the menu background ring. Menu bar dot rendering is unaffected. |
 
-Project headers use small, muted names on the left and right-aligned counts.
+Project/status headers use small, muted names on the left and right-aligned
+counts; flat mode omits them. Group by offers Project, Status and None. Status
+groups are Needs You, Running, unread Done and Other in that fixed order,
+omitting empty groups and reusing the shared status mapping. Sort by offers
+Recent input (`lastPromptAt`, then `ts`) and Recent activity (normalized
+`lastActivityAt`, then `ts`). Project groups follow their newest member; status
+groups only sort their members. Preferences persist in `sessionMenuGrouping`
+and `sessionMenuSorting`, defaulting to Project/Recent input.
+
+Order and group membership freeze with width at each opening. Existing rows
+do not move when state or activity changes; newly visible rows append and
+hidden/deleted rows are removed. New grouping/sort selections apply at the next
+opening. Summary/status indicators and time remain live.
+
+All leading content aligns to the native menu title text origin, measured at
+16pt (a 14pt native field frame plus 2pt text-cell padding). Icon/tag edges and
+group/section text share this origin, including Settings labels. Custom native
+text fields and compact fields subtract their own padding. Session selection
+backgrounds retain the measured native 5pt left/right insets.
 First-layer width is measured once per opening from full titles in their actual
 fonts, accessories, the complete summary line, project headers and native footer
 items. Title measurements include the actual text cell's preferred width and
@@ -176,9 +195,20 @@ rows share the computed width. It stays fixed during live refreshes; new summary
 labels wrap if necessary. Long titles use tail ellipses at the upper limit.
 The first layer ends with Settings and Quit. Settings contains a single 260pt
 custom view with Menu bar, Notices and List sections, small accent-color switches,
-and value buttons that cycle duration/idle options. The embedded native popup
-probe could not apply a selection, so the cycle fallback is used. Controls keep
-the menu open and persist the existing preference keys. Panel rows have no
+and value buttons with the 9.5pt SF Symbol `chevron.up.chevron.down` for duration,
+idle, grouping and sorting. The symbol uses secondary text color and aligns to
+the value's visible glyph center, independently of the text baseline.
+A popover-style option panel floats inside the same 260pt Settings view;
+all options are visible, with a checkmark for the current value and native-style
+focused-row colors. Its measured width fits the option text.
+The checked row covers the original value row; the panel shifts as a whole when
+needed to stay 8pt inside the Settings edges, with every option still visible.
+Single-click, arrows plus Return/Space, or accessibility activation selects an option; Esc
+and outside clicks cancel. No values change on cancellation. An explicit menu
+tracking loop handles input without dismissing the first-level or Settings
+menu; a separate native popup could not reliably expand in nested tracking.
+Selections persist immediately, with list regrouping/reordering deferred until
+the next opening. Panel rows have no
 full-row selection highlight. Shortcut conflicts appear red as `Unavailable`.
 The muted footer shows the version, State folder and Reset actions.
 Summary labels measure and draw text through the same compact text renderer.

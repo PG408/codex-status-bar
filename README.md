@@ -41,10 +41,11 @@ compact panel:
 
 - **Menu bar:** Timer, Session name and Status text switches.
 - **Notices:** Sounds, Show for (including Never), and Shortcut recording/clearing.
-- **List:** Hide idle after, from 5 minutes to 7 days.
+- **List:** Hide idle after (5 minutes to 7 days), Group by (Project, Status, None), and Sort by (Recent input, Recent activity).
 - **Footer:** version, State folder and Reset.
 
-Duration values cycle on click and apply immediately. Application icons always
+Value buttons open a checked option panel for direct selection. Duration values
+apply immediately; grouping and sorting apply when the menu next opens. Application icons always
 follow the lead provider.
 
 ## Where it works

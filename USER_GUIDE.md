@@ -34,8 +34,11 @@ status never changes, open Codex and check:
 | Settings / List | Hide idle after: 5 min, 15 min, 30 min, 1 hour, 12 hours, 24 hours, 7 days. |
 | Settings footer | Version, State folder (Finder), and Reset (clears local display state). |
 
-Settings is one compact panel. Duration values cycle on click, immediately
-apply and persist. A shortcut conflict appears red as `Unavailable`.
+Settings is one compact panel. Value buttons open all available options with
+the current value checked. Click an option to select it, or press Esc/click
+outside the option panel to cancel. Selection keeps the Settings and session
+menus open. Duration values apply and persist immediately. A shortcut conflict
+appears red as `Unavailable`.
 
 ## Sessions Menu
 
@@ -49,9 +52,11 @@ The Sessions section groups tracked sessions by project. Each row shows:
 - a small `CLI` label only for terminal sessions.
 
 The content-sized menu starts with colored labels for visible Running, Done, Needs auth
-and Needs input counts, or gray `All idle`. All rows share project groups, with
-the latest user Prompt first and nested directories merged into visible parent
-groups. Resting and attention rows show relative activity time. Long titles
+and Needs input counts, or gray `All idle`. Settings' List section offers
+Group by (Project, Status, None) and Sort by (Recent input, Recent activity).
+Project/Recent input is the default, retaining nested-directory merging.
+Order stays fixed while the menu is open; new selections apply on the next
+opening. Resting and attention rows show relative activity time. Long titles
 truncate before time. Hover shows the full status in a tooltip.
 Unread completions have bold titles and appear in the summary's `done` count.
 They clear on a menu click, a new turn, a supported desktop read signal, or

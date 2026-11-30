@@ -8,6 +8,17 @@ struct MenuSessionSnapshot {
     var directory = ""
     var lastPromptAt: Double = 0
     var timestamp: Double = 0
+    var lastActivityAt: Double = 0
+}
+
+enum SessionMenuGrouping: String, CaseIterable {
+    case project, status, none
+    var title: String { switch self { case .project: return "Project"; case .status: return "Status"; case .none: return "None" } }
+}
+
+enum SessionMenuSort: String, CaseIterable {
+    case prompt, activity
+    var title: String { self == .prompt ? "Recent input" : "Recent activity" }
 }
 
 struct MenuSessionSection: Equatable {
@@ -57,7 +68,10 @@ struct SessionRowStatus: Equatable {
 
 enum SessionMenuRules {
     static let minimumMenuWidth: CGFloat = 260
-    static let rowTitleInset: CGFloat = 46
+    // 原生菜单标题字段 x=14，加实际文本单元格的 2pt 内边距，文字原点为 16pt。
+    static let contentInset: CGFloat = 16
+    static let selectionInset: CGFloat = 5
+    static let rowTitleInset = contentInset + 16 + 8
     static let rowTimeGap: CGFloat = 24
     static let rowRightInset: CGFloat = 12
 
@@ -65,8 +79,8 @@ enum SessionMenuRules {
         let screenLimit = screenVisibleWidth.isFinite && screenVisibleWidth > 0 ? screenVisibleWidth * 0.4 : 560
         let maximum = max(minimumMenuWidth, floor(min(560, screenLimit)))
         let rows = measured.rows.map { rowTitleInset + $0.title + $0.accessories + rowTimeGap + measured.timeColumn + rowRightInset }
-        let groups = measured.groups.map { 22 + $0.title + 12 + $0.count + 14 }
-        let summary = 22 + measured.summaryTags.reduce(0, +) + CGFloat(max(0, measured.summaryTags.count - 1)) * 6 + 14
+        let groups = measured.groups.map { contentInset + $0.title + 12 + $0.count + 14 }
+        let summary = contentInset + measured.summaryTags.reduce(0, +) + CGFloat(max(0, measured.summaryTags.count - 1)) * 6 + 14
         let required = (rows + groups + [summary, measured.heading, measured.nativeItems]).filter { $0.isFinite && $0 >= 0 }.max() ?? 0
         return min(maximum, max(minimumMenuWidth, ceil(required)))
     }
@@ -124,11 +138,27 @@ enum SessionMenuRules {
         return tags.isEmpty ? [MenuSummaryTag(text: "All idle", tone: .none)] : tags
     }
 
-    static func sections(_ sessions: [MenuSessionSnapshot]) -> [MenuSessionSection] {
+    static func sortTime(_ session: MenuSessionSnapshot, by sort: SessionMenuSort) -> Double {
+        sort == .prompt ? promptTime(session.lastPromptAt, timestamp: session.timestamp)
+            : promptTime(session.lastActivityAt, timestamp: session.timestamp)
+    }
+
+    static func sections(_ sessions: [MenuSessionSnapshot], grouping: SessionMenuGrouping = .project,
+                         sort: SessionMenuSort = .prompt) -> [MenuSessionSection] {
         var result: [MenuSessionSection] = []
         let grouped = sessions.sorted {
-            let a = promptTime($0.lastPromptAt, timestamp: $0.timestamp), b = promptTime($1.lastPromptAt, timestamp: $1.timestamp)
+            let a = sortTime($0, by: sort), b = sortTime($1, by: sort)
             return a == b ? $0.id < $1.id : a > b
+        }
+        if grouping == .none { return grouped.isEmpty ? [] : [MenuSessionSection(title: "", ids: grouped.map(\.id))] }
+        if grouping == .status {
+            let groups: [(String, [SessionRowStatus.Kind])] = [
+                ("Needs You", [.needsAuth, .needsInput]), ("Running", [.running]), ("Done", [.done]), ("Other", [.idle]),
+            ]
+            return groups.compactMap { title, kinds in
+                let ids = grouped.filter { kinds.contains(status(state: $0.state, unread: $0.unread).kind) }.map(\.id)
+                return ids.isEmpty ? nil : MenuSessionSection(title: title, ids: ids)
+            }
         }
         let directories = Set(grouped.compactMap { normalizedDirectory($0.directory) })
         var order: [String] = []
@@ -152,6 +182,28 @@ enum SessionMenuRules {
         }
         result += order.map { MenuSessionSection(title: titles[$0]!, ids: projects[$0] ?? []) }
         return result
+    }
+
+    // 已有行保留打开时的组和位置；新行追加到有共同成员的组，或追加一个新组。
+    static func extendingOrder(_ previous: [MenuSessionSection], with current: [MenuSessionSection]) -> [MenuSessionSection] {
+        var order = previous
+        var known = Set(previous.flatMap(\.ids))
+        for section in current {
+            let added = section.ids.filter { !known.contains($0) }
+            guard !added.isEmpty else { continue }
+            if let index = order.firstIndex(where: { !Set($0.ids).isDisjoint(with: section.ids) }) {
+                order[index] = MenuSessionSection(title: order[index].title, ids: order[index].ids + added)
+            } else { order.append(MenuSessionSection(title: section.title, ids: added)) }
+            known.formUnion(added)
+        }
+        return order
+    }
+
+    static func visibleSections(_ order: [MenuSessionSection], ids: Set<String>) -> [MenuSessionSection] {
+        order.compactMap { section in
+            let visible = section.ids.filter { ids.contains($0) }
+            return visible.isEmpty ? nil : MenuSessionSection(title: section.title, ids: visible)
+        }
     }
 
     static func status(state: String, unread: Bool = false) -> SessionRowStatus {

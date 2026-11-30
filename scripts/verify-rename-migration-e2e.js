@@ -117,6 +117,9 @@ ${block("    struct Session {")}
     var sessionMenuItems: [(item: NSMenuItem, id: String)] = []
     var sessionSectionItemCount = 0
     var displayedSections: [MenuSessionSection] = []
+    var menuSectionOrder: [MenuSessionSection] = []
+    var menuOpeningGrouping: SessionMenuGrouping = .project
+    var menuOpeningSorting: SessionMenuSort = .prompt
     var displayedSummary = ""
     var sessionMenuWidth: CGFloat = 420
     var sessionMenuTimeWidth: CGFloat = 74
@@ -293,7 +296,7 @@ ${menuFunctions.map(name => block("    func " + name)).join("\n")}
                     let expectedTone: SessionRowStatus.Tone = state == "permission" ? .red : state == "needs_input" ? .orange : resting ? .none : .blue
                     let expectedColor: NSColor? = state == "permission" ? .systemRed : state == "needs_input" ? .systemOrange : resting ? nil : .systemBlue
                     check(status.tone == expectedTone && dot.color == expectedColor && dot.isHidden == resting, "\\(theme) \\(state) dot uses readable selected color=\\(selected)")
-                    check(dot.frame == NSRect(x: 32, y: 2, width: 9, height: 9), "\\(theme) \\(state) dot overlays source bottom-right")
+                    check(dot.frame == NSRect(x: SessionMenuRules.contentInset + 10, y: 2, width: 9, height: 9), "\\(theme) \\(state) dot overlays source bottom-right")
                     if let expectedColor {
                         let pixels = dot.bitmapImageRepForCachingDisplay(in: dot.bounds)!
                         canvas.appearance?.performAsCurrentDrawingAppearance {

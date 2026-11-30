@@ -343,7 +343,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
               "production duration menu persists and applies \\(Int(seconds)) seconds")
         let panel = SettingsPanelView(state: SettingsPanelState(noticeDuration: seconds))
         check(SettingsPanelRules.noticeOptions.map(\\.value) == CompletionNoticeRules.durationOptions &&
-              panel.buttons[.noticeDuration]?.title == SettingsPanelRules.title(for: seconds, options: SettingsPanelRules.noticeOptions) + " ↻",
+              panel.buttons[.noticeDuration]?.title == SettingsPanelRules.title(for: .noticeDuration, state: SettingsPanelState(noticeDuration: seconds)),
               "production settings panel displays selected duration \\(Int(seconds))")
     }
     let resetDuration = NSMenuItem(); resetDuration.representedObject = 60.0; choices.chooseCompletionNoticeDuration(resetDuration)
@@ -645,7 +645,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
 }
 `;
 fs.writeFileSync(path.join(dir, "Replay.swift"), source);
-const sources = ["SettingsPanelRules", "SettingsPanelView", "GlobalShortcutRules", "GlobalShortcutUI", "NotificationSoundRules", "StatusBarTitleRules", "CompletionNoticeRules", "CompletionUnreadStore", "SessionMenuRules", "MenuViews",
+const sources = ["SettingsPanelRules", "SettingsPanelView", "SettingsChoicePanel", "GlobalShortcutRules", "GlobalShortcutUI", "NotificationSoundRules", "StatusBarTitleRules", "CompletionNoticeRules", "CompletionUnreadStore", "SessionMenuRules", "MenuViews",
   "TaskTimingStore", "SessionStateRules", "TranscriptStateRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "StatusItemBitmapRenderer", "StatusBarIconRules", "ApplicationStatusIconRenderer"];
 try {
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), path.join(dir, "Replay.swift"), "-o", path.join(dir, "replay"), "-framework", "Cocoa"]);

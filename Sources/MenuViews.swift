@@ -2,6 +2,11 @@ import AppKit
 import CoreText
 
 enum MenuTypography {
+    static let textFieldInset: CGFloat = {
+        let field = NSTextField(labelWithString: "M")
+        field.font = .menuFont(ofSize: 0)
+        return (field.cell!.cellSize.width - (field.stringValue as NSString).size(withAttributes: [.font: field.font!]).width) / 2
+    }()
     static let summary = NSFont.systemFont(ofSize: 11, weight: .medium)
     static let group = NSFont.systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize - 3, weight: .regular)
     static let section = NSFont.systemFont(ofSize: NSFont.menuFont(ofSize: 0).pointSize - 1, weight: .semibold)
@@ -13,6 +18,7 @@ enum MenuTypography {
 
 // 紧凑菜单文字共用测量、基线和绘制，避免 NSTextFieldCell 的隐含内边距。
 enum CompactMenuText {
+    static let horizontalInset: CGFloat = 1
     static func width(_ text: String, font: NSFont) -> CGFloat {
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
         let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
@@ -27,7 +33,7 @@ enum CompactMenuText {
         guard !text.isEmpty else { return }
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         var line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
-        let rect = bounds.insetBy(dx: 1, dy: 0)
+        let rect = bounds.insetBy(dx: horizontalInset, dy: 0)
         if CTLineGetTypographicBounds(line, nil, nil, nil) > Double(rect.width) {
             let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
             line = CTLineCreateTruncatedLine(line, Double(rect.width), .end, token) ?? line
@@ -84,11 +90,11 @@ final class SessionSummaryTagView: NSView {
 final class SessionSummaryView: NSView {
     init(tags: [MenuSummaryTag], width: CGFloat) {
         var positioned: [(SessionSummaryTagView, CGFloat, CGFloat)] = []
-        var x: CGFloat = 22
+        var x = SessionMenuRules.contentInset
         var row: CGFloat = 0
         for tag in tags {
             let view = SessionSummaryTagView(tag: tag)
-            if x > 22 && x + view.frame.width > width - 14 { row += 1; x = 22 }
+            if x > SessionMenuRules.contentInset && x + view.frame.width > width - 14 { row += 1; x = SessionMenuRules.contentInset }
             positioned.append((view, x, row)); x += view.frame.width + 6
         }
         let height = 32 + row * 26
@@ -109,7 +115,7 @@ final class SessionGroupHeaderView: NSView {
     private let titleField = CompactMenuTextField(labelWithString: "")
     private let countField = CompactMenuTextField(labelWithString: "")
     private let rowH: CGFloat = 14
-    private let titleX: CGFloat = 22
+    private let titleX = SessionMenuRules.contentInset - CompactMenuText.horizontalInset
     private let rightPad: CGFloat = 14
 
     init(title: String, count: Int, width: CGFloat) {
@@ -151,7 +157,7 @@ final class SessionGroupHeaderView: NSView {
 final class MenuSectionHeaderView: NSView {
     private let titleField = NSTextField(labelWithString: "")
     private let rowH: CGFloat = 24
-    private let titleX: CGFloat = 22
+    private let titleX = SessionMenuRules.contentInset - MenuTypography.textFieldInset
 
     init(title: String, width: CGFloat) {
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: rowH))
@@ -294,20 +300,21 @@ final class SessionRowView: NSView {
     override func layout() {
         super.layout()
         let width = bounds.width
-        highlightView.frame = bounds.insetBy(dx: 5, dy: 0)
-        sourceView.frame = NSRect(x: 22, y: 4, width: 16, height: 16)
-        fallbackField.frame = NSRect(x: 16, y: 4, width: 28, height: 16)
-        statusDot.frame = NSRect(x: 32, y: 2, width: 9, height: 9)
+        highlightView.frame = bounds.insetBy(dx: SessionMenuRules.selectionInset, dy: 0)
+        sourceView.frame = NSRect(x: SessionMenuRules.contentInset, y: 4, width: 16, height: 16)
+        fallbackField.frame = NSRect(x: SessionMenuRules.contentInset - 6, y: 4, width: 28, height: 16)
+        statusDot.frame = NSRect(x: SessionMenuRules.contentInset + 10, y: 2, width: 9, height: 9)
         let timerWidth: CGFloat = timerField.isHidden ? 0 : timeColumnWidth
         let timerX = width - SessionMenuRules.rowRightInset - timerWidth
         let cliWidth: CGFloat = cliField.isHidden ? 0 : 26
         let cliRight = timerX - (timerField.isHidden ? 0 : SessionMenuRules.rowTimeGap)
         cliField.frame = NSRect(x: cliRight - cliWidth, y: 5.5, width: cliWidth, height: 13)
         let titleRight = cliRight - cliWidth - (cliField.isHidden ? 0 : 8)
-        nameField.frame = NSRect(x: 46, y: 3.5, width: max(0, titleRight - 46), height: 17)
+        let titleX = SessionMenuRules.rowTitleInset
+        nameField.frame = NSRect(x: titleX, y: 3.5, width: max(0, titleRight - titleX), height: 17)
         if !attentionView.isHidden {
             let measured = Self.requiredTitleWidth(nameField)
-            nameField.frame.size.width = min(measured, max(0, titleRight - 46 - 20))
+            nameField.frame.size.width = min(measured, max(0, titleRight - titleX - 20))
             attentionView.frame = NSRect(x: nameField.frame.maxX + 4, y: 4, width: 16, height: 16)
         }
         timerField.frame = NSRect(x: timerX, y: 3.5, width: timerWidth, height: 17)

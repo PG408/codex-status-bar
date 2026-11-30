@@ -23,6 +23,14 @@ Summary labels, section headers, project headers and single-line session rows
 share the resulting width. Settings stays 260pt wide. The bottom contains
 `Settings ›` and `Quit Agent Status Bar` (Command-Q).
 
+Content uses a shared 16pt left inset, measured in a tracking native menu:
+Settings/Quit title fields start at 14pt and their text-cell padding is 2pt.
+Session icon frames, summary tag edges and header text origins align to that
+16pt text origin. Text fields subtract their own padding rather than adding
+another indent. Native selected-background pixels begin/end 5pt inside each
+edge; session hover backgrounds use the same insets. Settings labels share the
+same text origin.
+
 Sizing uses the actual fonts and weights to measure complete session titles,
 attention/CLI accessories, summary labels and project names/counts. Title sizing
 uses the title cell's natural `cellSize`, rounded up and compared with its
@@ -43,9 +51,37 @@ without widening the menu. The next opening measures the latest content again.
   `1 Needs auth` (red), and `1 Needs input` (orange). Empty/resting lists show
   one gray `All idle` label. Counts include only visible sessions.
 - `Sessions` lists Codex and Claude desktop Code sessions from `state.d`.
-- All visible sessions share fixed project groups, including permission and
-  input requests. Group names sit on the left and counts align on the right,
-  using small, muted text. Existing Prompt ordering and nested merging apply.
+- By default all visible sessions share fixed project groups, including
+  permission and input requests. Group names sit on the left and counts align
+  on the right, using small, muted text.
+
+### Grouping and Sorting
+
+Settings' List section persists `Group by` (`sessionMenuGrouping`) and `Sort by`
+(`sessionMenuSorting`). Missing or invalid preferences use Project and Recent
+input, preserving the existing default behavior.
+
+| Group by | Rule |
+|---|---|
+| Project | Existing fixed-directory and visible-parent merge rules. |
+| Status | Fixed order: Needs You (Needs auth/Needs input), Running, Done (unread only), Other. Empty groups are omitted. Categories reuse the five-state presentation mapping. |
+| None | One flat list, without group headers. |
+
+Recent input orders descending by `lastPromptAt`, then legacy `ts`. Recent
+activity orders descending by normalized `Session.lastActivityAt`, then `ts`.
+That activity value includes real tool/completion/interruption activity, preserves
+activity across SessionStart, and uses the existing legacy-file fallback rules.
+`rowActivityAt` is the raw relative-time display value; it is not the activity
+sort source. Equal timestamps use session ID for a deterministic order.
+Project groups follow their newest member under the chosen sort; status groups
+keep their fixed category order and sort only their members.
+
+Order and group membership are captured with width when opening the menu.
+Status dots, counts and time continue to update, while state/Prompt/activity
+changes do not move existing rows or groups. New visible rows append to their
+existing group where possible, otherwise to a new trailing group. Hidden or
+deleted rows disappear immediately; other rows retain their order. Settings
+changes are saved immediately and regroup/reorder at the next opening.
 
 ### Settings Panel
 
@@ -55,16 +91,36 @@ without widening the menu. The next opening measures the latest content again.
 |---|---|
 | Menu bar | Timer, Session name, Status text switches. |
 | Notices | Sounds switch; Show for: 10 sec, 30 sec, 1 min, 3 min, 5 min, Never; Shortcut records or clears the current binding. |
-| List | Hide idle after: 5 min, 15 min, 30 min, 1 hour, 12 hours, 24 hours, 7 days. |
+| List | Hide idle after: 5 min, 15 min, 30 min, 1 hour, 12 hours, 24 hours, 7 days; Group by: Project, Status, None; Sort by: Recent input, Recent activity. |
 
 Switches draw a system-accent on track and a gray off track, including in the
 non-key menu window. They retain native button action and accessibility behavior.
-The embedded `NSPopUpButton` probe
-did not expand or apply a choice in menu tracking, and native UI inspection timed
-out. Duration controls therefore show their current value with `↻`; each click
-cycles to the next listed value and wraps around. Cycle-button actions were
-verified inside a tracking menu without closing it. Changes apply immediately
-and preserve the existing UserDefaults keys and actions. Panel rows do not use
+Show for, Hide idle after, Group by and Sort by show their current value with
+the secondary-color SF Symbol `chevron.up.chevron.down` (9.5pt), visually centered
+beside the value. Clicking opens a small popover-style option panel inside the same Settings
+menu view, with every option visible and the current value checked. Clicking a
+row selects it and closes only the option panel. Esc or clicking elsewhere in
+Settings cancels without changing values; clicking outside the menus retains
+normal native menu dismissal. Arrow keys move the focused option; Return or
+Space selects it, and Tab dismisses it back to the value button. A focused value
+button opens with Space, Return or an arrow key, or accessibility activation. Triggers and
+option rows retain accessibility labels, selected/expanded state and focus
+notifications.
+
+The checked option initially covers the value button's row. Other options extend
+above and below it. If the panel would cross a Settings edge, the entire panel
+shifts just enough to stay within an 8pt inset, without clipping any option.
+
+Direct native popup tracking did not expand reliably inside the parent menu.
+The option panel instead uses an opaque popover-style surface and an explicit event-tracking
+loop inside `NSMenuItem.view`; this also handles Esc, which ordinary local event
+monitors miss during native menu tracking. No additional settings window is
+opened. Option text is measured with the drawing font; the floating panel stays
+inside the unchanged 260pt Settings view. Native first-level and Settings menus
+remain open after selection, as verified with both menus expanded.
+
+Values persist immediately using the existing keys and ranges; grouping/sort
+changes apply on the next opening to preserve open-menu order. Panel rows do not use
 full-row blue hover selection. An unavailable shortcut appears red in its row.
 
 The gray footer shows `version · State folder · Reset`. State folder reveals
@@ -94,13 +150,13 @@ reports are saved under `.tmp/project-grouping-e2e/`.
 
 ## Session Rows
 
-Rows sort by the latest main-thread `UserPromptSubmit` time (`lastPromptAt`),
+With Recent input selected, rows sort by the latest main-thread `UserPromptSubmit` time (`lastPromptAt`),
 newest first, with `ts` as the fallback for old records. Tool and lifecycle events
-preserve this timestamp. Project groups sort by their newest member's Prompt
+preserve this timestamp. Project groups follow their newest member under the selected sort
 and retain the fixed-directory and nested merging rules above. State priority
 continues to select the ordinary menu bar lead, independently of list order.
 
-The Sessions section groups rows by the directory rules above, falling back to `project` or `Other`. Each group header is a small secondary label aligned with the session title column and shows the number of visible sessions in that group.
+With Project grouping selected, the Sessions section uses the directory rules above, falling back to `project` or `Other`. Each group header is a small secondary label aligned with the source icon's left edge and shows the number of visible sessions in that group.
 
 Each session row is a custom AppKit view with:
 
@@ -119,7 +175,7 @@ then a right-aligned time. Running work keeps its elapsed timer. Other rows use
 muted `now`, `5m`, `2h`, or `3d` text, measured from the recorded `lastActivityAt`
 and falling back to `ts` when it is absent. Partial units round down; future
 timestamps display `now`. This display fallback does not alter idle hiding or
-Prompt ordering. Long titles truncate before the label or time.
+the chosen sorting. Long titles truncate before the label or time.
 Dots retain their blue/red/orange/green status color when the row is selected.
 Their 1.5pt ring becomes white on the blue selection background. Unselected rows
 keep the appearance-aware menu background ring. Menu bar dots are unchanged. Running
@@ -381,7 +437,7 @@ value without a Prompt never falls back to a later write timestamp.
 
 State files are retained independently for 7 days using `ts`. Increasing the
 visibility window restores retained sessions whose activity falls within it.
-Prompt-based ordering, unread records and notices keep their existing rules.
+The chosen list order, unread records and notices are independent of these visibility rules.
 When no rows qualify, the menu shows `No active agent sessions`.
 
 Side Chat rows use a shorter menu-only rule: after a Side Chat has been resting

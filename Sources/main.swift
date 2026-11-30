@@ -214,6 +214,11 @@ final class StatusController: NSObject, NSMenuDelegate {
     let applicationIcons = ApplicationIconStore()
     var sessionSectionItemCount = 0
     var displayedSections: [MenuSessionSection] = []
+    var menuSectionOrder: [MenuSessionSection] = []
+    var menuGrouping: SessionMenuGrouping = .project
+    var menuSorting: SessionMenuSort = .prompt
+    var menuOpeningGrouping: SessionMenuGrouping = .project
+    var menuOpeningSorting: SessionMenuSort = .prompt
     var displayedSummary = ""
     var activeStartedAt: Double = 0
     var activeState: State = .idle
@@ -263,6 +268,8 @@ final class StatusController: NSObject, NSMenuDelegate {
             showSessionName = defaults.bool(forKey: "showSessionName")
         }
         completionNoticeDuration = CompletionNoticeRules.duration(defaults.double(forKey: "completionNoticeDuration"))
+        menuGrouping = SessionMenuGrouping(rawValue: defaults.string(forKey: "sessionMenuGrouping") ?? "") ?? .project
+        menuSorting = SessionMenuSort(rawValue: defaults.string(forKey: "sessionMenuSorting") ?? "") ?? .prompt
         if defaults.object(forKey: "playNotificationSounds") != nil {
             playNotificationSounds = defaults.bool(forKey: "playNotificationSounds")
         }
@@ -333,6 +340,10 @@ final class StatusController: NSObject, NSMenuDelegate {
 
         let measuringOpening = !menuLayoutFrozen
         if measuringOpening {
+            menuOpeningGrouping = menuGrouping
+            menuOpeningSorting = menuSorting
+            menuSectionOrder = SessionMenuRules.sections(menuSnapshots(visibleMenuSessions()),
+                grouping: menuOpeningGrouping, sort: menuOpeningSorting)
             measureMenuLayout(menu)
             menuLayoutFrozen = true
         }
@@ -381,7 +392,7 @@ final class StatusController: NSObject, NSMenuDelegate {
                 codexCwd: threadMetadata[codexId]?.cwd ?? "")
             return MenuSessionSnapshot(id: session.id, project: session.project, state: session.effectiveState.rawValue,
                 unread: completionNotices.unread[session.id] != nil, directory: directory,
-                lastPromptAt: session.lastPromptAt, timestamp: session.ts)
+                lastPromptAt: session.lastPromptAt, timestamp: session.ts, lastActivityAt: session.lastActivityAt)
         }
     }
 
@@ -423,12 +434,12 @@ final class StatusController: NSObject, NSMenuDelegate {
         sessionMenuTimeWidth = ceil(times.max() ?? 0)
         measured.timeColumn = sessionMenuTimeWidth
         measured.summaryTags = SessionMenuRules.summaryTags(snapshots).map { CompactMenuText.width($0.text, font: MenuTypography.summary) + 12 }
-        measured.groups = SessionMenuRules.sections(snapshots).map {
+        measured.groups = menuSectionOrder.filter { !$0.title.isEmpty }.map {
             MenuGroupMeasurement(title: CompactMenuText.width($0.title, font: MenuTypography.group),
                 count: CompactMenuText.width(String($0.ids.count), font: MenuTypography.group))
         }
         titleField.stringValue = "Sessions"; titleField.font = MenuTypography.section
-        measured.heading = 22 + titleField.intrinsicContentSize.width + 14
+        measured.heading = SessionMenuRules.contentInset + titleField.intrinsicContentSize.width + 14
         measured.nativeItems = nativeMenuItemsWidth(font: menu.font)
         sessionMenuWidth = SessionMenuRules.menuWidth(measured, screenVisibleWidth: menuScreenVisibleWidth())
     }
@@ -436,7 +447,9 @@ final class StatusController: NSObject, NSMenuDelegate {
     func addSessionsSection(to menu: NSMenu) {
         let visible = visibleMenuSessions()
         let snapshots = menuSnapshots(visible)
-        displayedSections = SessionMenuRules.sections(snapshots)
+        menuSectionOrder = SessionMenuRules.extendingOrder(menuSectionOrder,
+            with: SessionMenuRules.sections(snapshots, grouping: menuOpeningGrouping, sort: menuOpeningSorting))
+        displayedSections = SessionMenuRules.visibleSections(menuSectionOrder, ids: Set(visible.map(\.id)))
         displayedSummary = SessionMenuRules.summary(snapshots)
         var index = 0
         func insert(_ item: NSMenuItem) {
@@ -457,9 +470,11 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
         for section in displayedSections {
             if !hasSessionsHeading { insert(header("Sessions")); hasSessionsHeading = true }
-            let group = NSMenuItem()
-            group.view = SessionGroupHeaderView(title: section.title, count: section.ids.count, width: sessionMenuWidth)
-            insert(group)
+            if !section.title.isEmpty {
+                let group = NSMenuItem()
+                group.view = SessionGroupHeaderView(title: section.title, count: section.ids.count, width: sessionMenuWidth)
+                insert(group)
+            }
             for id in section.ids {
                 guard let session = byId[id] else { continue }
                 let row = SessionRowView(id: id, width: sessionMenuWidth)
@@ -509,7 +524,8 @@ final class StatusController: NSObject, NSMenuDelegate {
         SettingsPanelState(timer: showTimer, sessionName: showSessionName, statusText: showStatusText,
             sounds: playNotificationSounds, noticeDuration: completionNoticeDuration, hideIdle: hideIdleAfter,
             shortcut: globalShortcut?.displayText ?? "Off", shortcutAvailable: shortcutRegistered,
-            version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
+            version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—",
+            grouping: menuGrouping, sorting: menuSorting)
     }
 
     func makeSettingsPanel() -> SettingsPanelView {
@@ -519,25 +535,41 @@ final class StatusController: NSObject, NSMenuDelegate {
             self.performSettingsAction(action)
             panel?.configure(self.settingsPanelState())
         }
+        panel.onSelection = { [weak self, weak panel] action, value in
+            guard let self else { return }
+            self.performSettingsAction(action, selection: value)
+            panel?.configure(self.settingsPanelState())
+        }
         return panel
     }
 
-    func performSettingsAction(_ action: SettingsPanelAction) {
+    func performSettingsAction(_ action: SettingsPanelAction, selection: SettingsChoiceValue? = nil) {
+        if let selection, !SettingsPanelRules.choices(for: action).contains(where: { $0.value == selection }) { return }
         switch action {
         case .timer: toggleTimer()
         case .sessionName: toggleSessionName()
         case .statusText: toggleStatusText()
         case .sounds: toggleNotificationSounds()
         case .noticeDuration:
+            guard case let .seconds(seconds) = selection else { return }
             let item = NSMenuItem()
-            item.representedObject = SettingsPanelRules.next(completionNoticeDuration, options: SettingsPanelRules.noticeOptions)
+            item.representedObject = seconds
             chooseCompletionNoticeDuration(item)
         case .hideIdle:
+            guard case let .seconds(seconds) = selection else { return }
             let item = NSMenuItem()
-            item.representedObject = SettingsPanelRules.next(hideIdleAfter, options: SettingsPanelRules.idleOptions)
+            item.representedObject = seconds
             chooseHideIdle(item)
             refreshOpenMenuRows(codexRunning: codexDesktopProcessExists())
         case .shortcut: setSessionShortcut()
+        case .grouping:
+            guard case let .grouping(grouping) = selection else { return }
+            menuGrouping = grouping
+            UserDefaults.standard.set(menuGrouping.rawValue, forKey: "sessionMenuGrouping")
+        case .sorting:
+            guard case let .sorting(sorting) = selection else { return }
+            menuSorting = sorting
+            UserDefaults.standard.set(menuSorting.rawValue, forKey: "sessionMenuSorting")
         case .stateFolder: statusMenu.cancelTracking(); revealStateFile()
         case .reset:
             resetStatus()
@@ -1203,7 +1235,10 @@ final class StatusController: NSObject, NSMenuDelegate {
     func refreshOpenMenuRows(codexRunning: Bool) {
         refreshEffectiveSessionStates(codexRunning: codexRunning)
         let snapshots = menuSnapshots(visibleMenuSessions())
-        if SessionMenuRules.sections(snapshots) != displayedSections || SessionMenuRules.summary(snapshots) != displayedSummary {
+        menuSectionOrder = SessionMenuRules.extendingOrder(menuSectionOrder,
+            with: SessionMenuRules.sections(snapshots, grouping: menuOpeningGrouping, sort: menuOpeningSorting))
+        let visibleOrder = SessionMenuRules.visibleSections(menuSectionOrder, ids: Set(snapshots.map(\.id)))
+        if visibleOrder != displayedSections || SessionMenuRules.summary(snapshots) != displayedSummary {
             for _ in 0..<sessionSectionItemCount where statusMenu.numberOfItems > 0 { statusMenu.removeItem(at: 0) }
             sessionMenuItems.removeAll()
             addSessionsSection(to: statusMenu)
