@@ -566,16 +566,27 @@ final class StatusController: NSObject, NSMenuDelegate {
             guard case let .grouping(grouping) = selection else { return }
             menuGrouping = grouping
             UserDefaults.standard.set(menuGrouping.rawValue, forKey: "sessionMenuGrouping")
+            applyMenuOrderingNow()
         case .sorting:
             guard case let .sorting(sorting) = selection else { return }
             menuSorting = sorting
             UserDefaults.standard.set(menuSorting.rawValue, forKey: "sessionMenuSorting")
+            applyMenuOrderingNow()
         case .stateFolder: statusMenu.cancelTracking(); revealStateFile()
         case .reset:
             resetStatus()
             updateCompletionNotices()
             refreshOpenMenuRows(codexRunning: codexDesktopProcessExists())
         }
+    }
+
+    // 用户主动改分组或排序时，丢弃打开菜单时冻结的顺序，立即按新设置重排。
+    func applyMenuOrderingNow() {
+        menuOpeningGrouping = menuGrouping
+        menuOpeningSorting = menuSorting
+        guard menuLayoutFrozen else { return }
+        menuSectionOrder = []
+        refreshOpenMenuRows(codexRunning: codexDesktopProcessExists())
     }
 
     func activateSession(_ id: String) {

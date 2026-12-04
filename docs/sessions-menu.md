@@ -81,7 +81,7 @@ Status dots, counts and time continue to update, while state/Prompt/activity
 changes do not move existing rows or groups. New visible rows append to their
 existing group where possible, otherwise to a new trailing group. Hidden or
 deleted rows disappear immediately; other rows retain their order. Settings
-changes are saved immediately and regroup/reorder at the next opening.
+changes are saved and regroup/reorder the open menu immediately.
 
 ### Settings Panel
 
@@ -120,7 +120,7 @@ inside the unchanged 260pt Settings view. Native first-level and Settings menus
 remain open after selection, as verified with both menus expanded.
 
 Values persist immediately using the existing keys and ranges; grouping/sort
-changes apply on the next opening to preserve open-menu order. Panel rows do not use
+changes rebuild the open menu immediately. Panel rows do not use
 full-row blue hover selection. An unavailable shortcut appears red in its row.
 
 The gray footer shows `version · State folder · Reset`. State folder reveals

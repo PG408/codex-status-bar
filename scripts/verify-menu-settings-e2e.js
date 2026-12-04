@@ -253,19 +253,18 @@ ${controller}
             let saved = preferences.double(forKey: "hideIdleAfter")
             check(c.hideIdleAfter == option.value && saved == option.value && panel.buttons[.hideIdle]!.title == option.title, "idle choice persists " + String(saved))
         }
-        let openingOrder = c.displayedSections
         for grouping in SessionMenuGrouping.allCases {
             choose(panel, .grouping, .grouping(grouping))
             let restored = StatusController()
             check(restored.menuGrouping == c.menuGrouping && preferences.string(forKey: "sessionMenuGrouping") == c.menuGrouping.rawValue
                 && c.menuGrouping == grouping && panel.buttons[.grouping]!.title == c.menuGrouping.title, "Group by choice applies and persists " + c.menuGrouping.rawValue)
-            check(c.displayedSections == openingOrder, "grouping setting waits for next opening")
+            check(c.displayedSections == SessionMenuRules.sections(c.menuSnapshots(c.visibleMenuSessions()), grouping: c.menuGrouping, sort: c.menuSorting) && c.displayedSections.flatMap(\\.ids) == c.sessionMenuItems.map(\\.id), "grouping setting rebuilds open menu " + grouping.rawValue)
         }
         for sorting in SessionMenuSort.allCases {
             choose(panel, .sorting, .sorting(sorting), keyboard: true)
             check(StatusController().menuSorting == c.menuSorting && preferences.string(forKey: "sessionMenuSorting") == c.menuSorting.rawValue,
                   "Sort by keyboard choice applies and persists " + c.menuSorting.rawValue)
-            check(c.displayedSections == openingOrder, "sort setting waits for next opening")
+            check(c.displayedSections == SessionMenuRules.sections(c.menuSnapshots(c.visibleMenuSessions()), grouping: c.menuGrouping, sort: c.menuSorting) && c.displayedSections.flatMap(\\.ids) == c.sessionMenuItems.map(\\.id), "sort setting rebuilds open menu " + sorting.rawValue)
         }
         for action in [SettingsPanelAction.noticeDuration, .hideIdle, .grouping, .sorting] {
             for cancel in ["escape", "outside"] {
@@ -780,7 +779,8 @@ ${controller}
                       theme + " hide-idle selection updates real first-level rows without closing either menu")
                 c.sessions[restingId] = resting; choose(view, .hideIdle, .seconds(idleBefore))
                 choose(view, .grouping, .grouping(c.menuGrouping == .project ? .status : .project))
-                check(c.displayedSections == order, theme + " live selection preserves first-level frozen order until reopening")
+                check(!rootObserver.closed && !settingsObserver.closed && c.displayedSections == SessionMenuRules.sections(c.menuSnapshots(c.visibleMenuSessions()), grouping: c.menuGrouping, sort: c.menuSorting)
+                      && c.displayedSections.flatMap(\\.ids) == c.sessionMenuItems.map(\\.id), theme + " live grouping selection rebuilds first-level rows without closing either menu")
                 root.cancelTrackingWithoutAnimation()
             }
             let failsafe = Timer(timeInterval: 15, repeats: false) { _ in view.dismissChoices(); root.cancelTrackingWithoutAnimation() }
