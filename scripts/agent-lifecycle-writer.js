@@ -161,6 +161,7 @@ function writeLifecycleState(payload) {
       taskRecord,
       turnDispatch: turnDispatchFor({ provider, event, turnId: taskRecord?.turnId || main.turnId, previous: prev,
         claudeCode: process.env.CLAUDECODE,
+        isCodexDesktopProcess: surface.entrypoint === "codex-desktop" && surface.entrypointSource === "process",
         originator: provider === "codex" ? readSessionMeta(transcriptPath)?.originator : undefined }),
       ...(restoring ? {
         statusFacts: {
@@ -209,6 +210,7 @@ function writeLifecycleState(payload) {
         turnDispatch: turnDispatchFor({ provider, event,
           turnId: taskRecord?.turnId || prev.statusFacts?.main?.turnId || prev.turnId, previous: prev,
           claudeCode: process.env.CLAUDECODE,
+          isCodexDesktopProcess: surface.entrypoint === "codex-desktop" && surface.entrypointSource === "process",
           originator: provider === "codex" ? readSessionMeta(transcriptPath)?.originator : undefined }),
         statusFacts: {
           main: {

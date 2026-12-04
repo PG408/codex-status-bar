@@ -8,21 +8,24 @@ const path = require("path");
 // 点击风险：跳到主会话而非最新完成、未清未读/提示、到期或右键/Option 仍被拦截。
 // 派发风险：静音后仍入未读/队列、来源跨轮残留、旧 originator 污染新 Prompt、
 // 子代理覆盖主轮来源、生命周期丢标记、Claude 环境误改 provider、权限/输入被一并屏蔽。
+// Desktop 进程继承 Claude 环境误抑制完成；App 清理遗漏前缀或误删自身配置。
 // Never 风险：哨兵误当默认值、小时清理丢队列、重启丢提示、明确出队不推进、切换时长未立即生效。
 // 全部存储显式指向临时目录，回放生产写入器、规则和绘制方法。
 const root = path.resolve(__dirname, "..");
+const saveScreenshots = !process.argv.includes("--no-screenshots");
 const output = path.join(root, ".tmp", "completion-notices-e2e");
 fs.mkdirSync(output, { recursive: true });
 const dir = fs.mkdtempSync(path.join(output, "run-"));
 const home = path.join(dir, "home");
 const env = { ...process.env, HOME: home, CFFIXED_USER_HOME: home,
   AGENT_STATUSBAR_DIR: path.join(home, ".agent-status-bar"),
+  AGENT_STATUSBAR_STATE_DIR: path.join(home, ".agent-status-bar", "state.d"),
   AGENT_STATUSBAR_DISABLE_AUTO_LAUNCH: "1", AGENT_STATUSBAR_DISABLE_SELF_REPAIR: "1",
   CODEX_SESSION_INDEX_PATH: path.join(home, ".codex", "session_index.jsonl") };
 fs.mkdirSync(path.dirname(env.CODEX_SESSION_INDEX_PATH), { recursive: true });
 const ids = ["codex", "claude", "cli", "interrupted", "failed", "cleanup"];
 delete env.CLAUDECODE;
-fs.writeFileSync(env.CODEX_SESSION_INDEX_PATH, [...ids, "dispatch-thread", "originator-fallback"].map(id => JSON.stringify({ id })).join("\n"));
+fs.writeFileSync(env.CODEX_SESSION_INDEX_PATH, [...ids, "dispatch-thread", "originator-fallback", "desktop-inherited-env"].map(id => JSON.stringify({ id })).join("\n"));
 function run(command, args, options = {}) {
   const value = cp.spawnSync(command, args, { cwd: root, env, encoding: "utf8", timeout: 120000, ...options });
   assert.equal(value.status, 0, value.stdout + value.stderr);
@@ -55,9 +58,17 @@ for (const id of ids) {
   states[id] = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", claude ? "claude-" + host + ".json" : id + ".json")));
 }
 // 同一个 Codex 线程先由 Claude 派发，再从桌面继续；历史 originator 故意不变。
-function dispatchReplay(id, originator) {
+function dispatchReplay(id, originator, processCommand = "") {
   const transcript = path.join(dir, id + ".jsonl");
   const statePath = path.join(env.AGENT_STATUSBAR_DIR, "state.d", id + ".json");
+  const processFixture = processCommand ? path.join(dir, id + "-process.cjs") : "";
+  if (processFixture) fs.writeFileSync(processFixture, `
+    const cp = require("child_process"), original = cp.execFileSync;
+    cp.execFileSync = function(command, args, options) {
+      if (command === "/bin/ps" && args[0] === "-p" && args[2] === "-o" && args[3] === "command=") return ${JSON.stringify(processCommand)};
+      return original.call(this, command, args, options);
+    };
+  `);
   fs.writeFileSync(transcript, JSON.stringify({ type: "session_meta", payload: { id, originator, source: "cli" } }) + "\n");
   return {
     event(type, turn) {
@@ -67,9 +78,15 @@ function dispatchReplay(id, originator) {
     hook(name, turn, dispatched = false, extra = {}) {
       const hookEnv = { ...env, CLAUDE_CODE_ENTRYPOINT: "claude-desktop", CLAUDE_CODE_HOST_SESSION_ID: "local_inherited_codex_host" };
       if (dispatched) hookEnv.CLAUDECODE = "1";
-      run(process.execPath, ["scripts/" + (["SessionStart", "SessionEnd"].includes(name) ? "agent-lifecycle-writer.js" : "agent-status-writer.js"), name], {
+      if (processFixture) {
+        delete hookEnv.AGENT_STATUSBAR_ENTRYPOINT;
+        delete hookEnv.CODEX_STATUSBAR_ENTRYPOINT;
+        delete hookEnv.CODEX_ENTRYPOINT;
+      }
+      run(process.execPath, [...(processFixture ? ["--require", processFixture] : []),
+        "scripts/" + (["SessionStart", "SessionEnd"].includes(name) ? "agent-lifecycle-writer.js" : "agent-status-writer.js"), name], {
         env: hookEnv, input: JSON.stringify({ session_id: id, turn_id: turn, transcript_path: transcript,
-          cwd: dir, entrypoint: "codex-desktop", ...extra }),
+          cwd: dir, entrypoint: processFixture ? undefined : "codex-desktop", ...extra }),
       });
     },
     capture(name) { states[name] = JSON.parse(fs.readFileSync(statePath)); },
@@ -115,6 +132,22 @@ fallback.hook("UserPromptSubmit", "first-prompt");
 fallback.event("task_complete", "first-prompt");
 fallback.hook("Stop", "first-prompt");
 fallback.capture("dispatch-fallback-prompt");
+// 模拟 ps 返回真实 Desktop app-server 命令；不靠 payload 声称是 Desktop。
+const desktop = dispatchReplay("desktop-inherited-env", "Codex Desktop",
+  "/Applications/ChatGPT.app/Contents/Resources/codex-cli/aarch64-apple-darwin/codex app-server");
+desktop.event("task_started", "desktop-env-1");
+desktop.hook("UserPromptSubmit", "desktop-env-1", true);
+desktop.event("task_complete", "desktop-env-1");
+desktop.hook("Stop", "desktop-env-1", true);
+desktop.capture("desktop-env-done");
+// 第二轮由生命周期恢复，单独覆盖 lifecycle writer 新建轮次来源的路径。
+desktop.event("task_started", "desktop-env-2");
+desktop.hook("SessionStart", "desktop-env-2", true, { source: "compact" });
+desktop.capture("desktop-env-lifecycle-running");
+desktop.event("task_complete", "desktop-env-2");
+desktop.hook("Stop", "desktop-env-2", true);
+desktop.hook("SessionEnd", "desktop-env-2", true);
+desktop.capture("desktop-env-lifecycle-done");
 assert.ok(!fs.existsSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", "claude-local_inherited_codex_host.json")));
 fs.writeFileSync(path.join(dir, "states.json"), JSON.stringify(states));
 const db = path.join(home, ".codex", "state_5.sqlite");
@@ -123,6 +156,8 @@ const metadata = path.join(home, "Library/Application Support/Claude/claude-code
 const metadataDir = path.join(metadata, "account", "org");
 fs.mkdirSync(metadataDir, { recursive: true });
 const appSource = fs.readFileSync(path.join(root, "Sources/main.swift"), "utf8");
+const cleanupCall = appSource.indexOf("RuntimeEnvironment.clearInheritedAgentEnvironment()");
+assert.ok(cleanupCall >= 0 && cleanupCall < appSource.indexOf("let app = NSApplication.shared"), "inherited environment is cleared before AppKit startup");
 function block(signature) {
   const start = appSource.indexOf(signature); assert.ok(start >= 0, signature);
   let end = appSource.indexOf("{", start), depth = 1;
@@ -238,11 +273,23 @@ ${methods.map(name => block("    func " + name)).join("\n")}
 }
 @main struct Replay {
  static func main() throws {
-    _ = NSApplication.shared
     let directory = ${JSON.stringify(dir)}
     let data = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: directory + "/states.json"))) as! [String: [String: Any]]
     var checks: [[String: Any]] = []
     func check(_ passed: Bool, _ name: String) { checks.append(["name": name, "passed": passed]); print((passed ? "PASS " : "FAIL ") + name) }
+    let inherited = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_HOST_SESSION_ID", "CLAUDE_CODE_FUTURE_FLAG",
+        "CODEX_COMPANION_SESSION_ID", "CODEX_COMPANION_FUTURE_FLAG"]
+    for name in inherited { setenv(name, "inherited", 1) }
+    setenv("AGENT_STATUSBAR_TEST_KEEP", "keep", 1)
+    setenv("CODEX_STATUSBAR_TEST_KEEP", "legacy", 1)
+    setenv("CODEX_SESSION_INDEX_PATH", ${JSON.stringify(env.CODEX_SESSION_INDEX_PATH)}, 1)
+    RuntimeEnvironment.clearInheritedAgentEnvironment()
+    check(inherited.allSatisfy { getenv($0) == nil }, "App startup clears inherited Claude Code and companion environment")
+    check(getenv("AGENT_STATUSBAR_TEST_KEEP").map { String(cString: $0) } == "keep" &&
+          getenv("CODEX_STATUSBAR_TEST_KEEP").map { String(cString: $0) } == "legacy" &&
+          getenv("CODEX_SESSION_INDEX_PATH").map { String(cString: $0) } == ${JSON.stringify(env.CODEX_SESSION_INDEX_PATH)},
+          "App startup preserves status bar overrides and Codex session index path")
+    _ = NSApplication.shared
     func controller(_ ids: [String]) -> ReplayController {
         let result = ReplayController()
         for id in ids { result.sessions[id] = ReplayController.Session(json: data[id]!, id: id) }
@@ -303,6 +350,23 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     originator.playCompletionSoundIfNeeded()
     check(originator.sessions["originator-fallback"]!.suppressCompletion && originator.sounds.isEmpty && originator.completionNotices.unread.isEmpty && originator.completionNotices.banner == nil,
           "originator also covers a first observed Prompt without environment evidence or prior turn history")
+    let desktop = ReplayController()
+    desktop.playNotificationSounds = true
+    for (index, frame) in ["desktop-env-done", "desktop-env-lifecycle-done"].enumerated() {
+        let id = "desktop-inherited-env", object = data[frame]!
+        desktop.sessions[id] = ReplayController.Session(json: object, id: id)
+        desktop.playCompletionSoundIfNeeded()
+        check(object["entrypoint"] as? String == "codex-desktop" && object["entrypointSource"] as? String == "process" &&
+              !desktop.sessions[id]!.suppressCompletion,
+              "process-resolved Codex Desktop ignores inherited CLAUDECODE in " + frame)
+        check(desktop.sounds == Array(repeating: "Glass", count: index+1) && desktop.completionNotices.unread[id] != nil &&
+              desktop.completionNotices.banner?.sessionId == id && SessionMenuRules.status(state: "done", unread: true).tone == .green,
+              "manual Desktop completion retains sound unread green dot and notice in " + frame)
+    }
+    let restoredDesktop = data["desktop-env-lifecycle-running"]!
+    check(restoredDesktop["state"] as? String == "thinking" &&
+          (restoredDesktop["turnDispatch"] as? [String: Any])?["dispatchedBy"] as? String == "",
+          "Desktop compaction lifecycle restores a non-dispatched active turn despite inherited environment")
     let c = controller(["codex", "claude", "cli", "interrupted", "failed", "cleanup"])
     c.playCompletionSoundIfNeeded()
     check(Set(c.completionNotices.unread.keys) == Set(["codex", "claude", "cli"]), "real writers authorize only normal completion; interruption failure and cleanup stay read")
@@ -315,7 +379,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
     c.applyTitle()
     check(c.statusItem.length > 24 && c.statusItem.button?.image != nil && c.statusItem.button?.toolTip?.hasSuffix("Done") == true,
           "production bitmap renders source icon and completed name even with text and timer disabled")
-    try c.statusItem.button!.image!.tiffRepresentation!.write(to: URL(fileURLWithPath: directory + "/completion-banner.tiff"))
+    if ${saveScreenshots} { try c.statusItem.button!.image!.tiffRepresentation!.write(to: URL(fileURLWithPath: directory + "/completion-banner.tiff")) }
     c.completionNotices.banner = CompletionNoticeBanner(sessionId: "codex", provider: "codex", name: "Expired", expiresAt: 1, additionalCount: 0)
     c.normalRendered = false; c.applyTitle()
     check(c.normalRendered, "production title renderer restores normal output after expiry")
@@ -636,7 +700,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
         }
         let bitmap = canvas.bitmapImageRepForCachingDisplay(in: canvas.bounds)!
         canvas.appearance?.performAsCurrentDrawingAppearance { canvas.cacheDisplay(in: canvas.bounds, to: bitmap) }
-        try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: directory + "/menu-" + theme + ".png"))
+        if ${saveScreenshots} { try bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: directory + "/menu-" + theme + ".png")) }
     }
     let report: [String: Any] = ["checks": checks, "rows": rowEvidence, "passed": !checks.contains { $0["passed"] as? Bool == false }]
     try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted,.sortedKeys]).write(to: URL(fileURLWithPath: directory + "/report.json"))
@@ -645,7 +709,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
 }
 `;
 fs.writeFileSync(path.join(dir, "Replay.swift"), source);
-const sources = ["SettingsPanelRules", "SettingsPanelView", "SettingsChoicePanel", "GlobalShortcutRules", "GlobalShortcutUI", "NotificationSoundRules", "StatusBarTitleRules", "CompletionNoticeRules", "CompletionUnreadStore", "SessionMenuRules", "MenuViews",
+const sources = ["RuntimeEnvironment", "SettingsPanelRules", "SettingsPanelView", "SettingsChoicePanel", "GlobalShortcutRules", "GlobalShortcutUI", "NotificationSoundRules", "StatusBarTitleRules", "CompletionNoticeRules", "CompletionUnreadStore", "SessionMenuRules", "MenuViews",
   "TaskTimingStore", "SessionStateRules", "TranscriptStateRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "StatusItemBitmapRenderer", "StatusBarIconRules", "ApplicationStatusIconRenderer"];
 try {
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), path.join(dir, "Replay.swift"), "-o", path.join(dir, "replay"), "-framework", "Cocoa"]);

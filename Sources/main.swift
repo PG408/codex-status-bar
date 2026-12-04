@@ -1855,6 +1855,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 
 }
 
+RuntimeEnvironment.clearInheritedAgentEnvironment()
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let controller = StatusController()

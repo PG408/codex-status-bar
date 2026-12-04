@@ -470,6 +470,7 @@ function stateFor(payload, prev, facts, now, transcriptContext = {}, eventName =
     taskRecord,
     turnDispatch: turnDispatchFor({ provider, event: eventName, turnId: facts.main.turnId, previous: prev,
       inSubagent: isSubagentPayload(payload), claudeCode: process.env.CLAUDECODE,
+      isCodexDesktopProcess: surface.entrypoint === "codex-desktop" && surface.entrypointSource === "process",
       originator: provider === "codex" ? readSessionMeta(transcript)?.originator : undefined }),
     subagentTranscript: hasTranscriptSubagent
       ? transcriptContext.subagentTranscript || prev.subagentTranscript || ""
