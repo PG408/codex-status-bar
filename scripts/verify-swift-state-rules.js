@@ -53,6 +53,30 @@ func assertTurn(
 struct VerifyStateRules {
     static func main() {
         let now = 10_000.0
+        let backgroundPending = ["tool:bg"]
+        func backgroundLine(_ status: String, time: String = "1970-01-01T02:46:35Z") -> String {
+            let object: [String: Any] = ["type": "user", "timestamp": time,
+                "message": ["content": "<task-notification><tool-use-id>bg</tool-use-id><status>" + status + "</status></task-notification>"]]
+            return String(data: try! JSONSerialization.data(withJSONObject: object), encoding: .utf8)!
+        }
+        for status in ["completed", "failed", "killed", "stopped"] {
+            let tail = backgroundLine(status)
+            assertBool(TranscriptStateRules.backgroundCompletionTimestamp(in: tail, pending: backgroundPending, after: 9900, now: 10114) == 0,
+                       true, "background waits two minutes after terminal " + status)
+            assertBool(TranscriptStateRules.backgroundCompletionTimestamp(in: tail, pending: backgroundPending, after: 9900, now: 10115) == 10115,
+                       true, "background settles two minutes after terminal " + status)
+        }
+        assertBool(TranscriptStateRules.backgroundCompletionTimestamp(in: backgroundLine("running"), pending: backgroundPending, after: 9900, now: 20000) == 0,
+                   true, "Monitor progress is not a terminal notification")
+        assertBool(TranscriptStateRules.backgroundCompletionTimestamp(in: backgroundLine("completed"), pending: ["tool:bg", "tool:other"], after: 9900, now: 20000) == 0,
+                   true, "every pending background task needs terminal proof")
+        let activeTail = backgroundLine("completed") + "\\n" + #"{"type":"assistant","timestamp":"1970-01-01T02:46:40Z"}"#
+        assertBool(TranscriptStateRules.backgroundCompletionTimestamp(in: activeTail, pending: backgroundPending, after: 9900, now: 10115) == 0,
+                   true, "new transcript activity restarts the two-minute fallback delay")
+        assertBool(StateMigrationRules.isValid(["provider": "claude", "state": "background", "ts": now], now: now), true,
+                   "Claude background state is accepted by state migration")
+        assertBool(SessionMenuRules.status(state: "background").kind == .running && SessionMenuRules.status(state: "background").text == "Background", true,
+                   "background uses running grouping and its distinct label")
         let completedTail = [
             #"{"timestamp":"1970-01-01T02:46:30Z","type":"event_msg","payload":{"type":"task_started","started_at":9990}}"#,
             #"{"timestamp":"1970-01-01T02:46:35Z","type":"event_msg","payload":{"type":"task_complete","completed_at":9995}}"#,
@@ -379,6 +403,7 @@ try {
     path.join(repoRoot, "Sources", "SessionVisibilityRules.swift"),
     path.join(repoRoot, "Sources", "TranscriptStateRules.swift"),
     path.join(repoRoot, "Sources", "SessionStateRules.swift"),
+    path.join(repoRoot, "Sources", "StateMigrationStore.swift"),
     verifier,
     "-o",
     binary,

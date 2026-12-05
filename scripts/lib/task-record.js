@@ -111,4 +111,4 @@ function readClaudeInterruption(transcript, turnId, after) {
   return false;
 }
 
-module.exports = { readTaskRecord, readClaudeInterruption };
+module.exports = { readTaskRecord, readClaudeInterruption, reverseLines };

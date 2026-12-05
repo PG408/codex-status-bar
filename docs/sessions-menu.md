@@ -184,6 +184,9 @@ maps all four to `Running` (blue), permission including Guardian/subagent reques
 to `Needs auth` (red), input requests to `Needs input` (orange), and unread `done`
 to `Done` (green). Idle, read done and stale waiting all display `Idle` without a
 dot; interrupted/failed turns already recovered to idle follow the same rule.
+Claude `background` is a running-category exception: it displays `Background`
+with a blue breathing dot and a continuing timer, and is included in Running
+counts/groups. It is not a completion and has no unread green dot.
 The row tooltip, accessibility, status text and menu bar use this same mapping.
 Detailed tool labels remain in state records and are not rendered. Running dots
 always breathe gently, with no duration-based fast flashing. Accessibility also
@@ -292,7 +295,14 @@ muted, so cleanup and history replay do not repeat it. Permission prompts keep
 their existing sound.
 
 For Claude, a normal main `Stop` supplies the completion evidence for the
-current prompt. `StopFailure`, user interruption and cleanup stay silent.
+current prompt only when no background tasks remain. Pending background Bash,
+Agent or Monitor work from either the hook payload or main transcript keeps the
+session in `Background`, with no sound, completion notice or unread mark. A
+later prompt runs normally; a Stop with no pending work completes once.
+If all recorded tasks have terminal notifications but Claude is not awakened,
+the existing transcript reader completes after two minutes without new activity.
+Unknown payload identities or missing terminal proof remain Background until a
+later Stop can resolve them. `StopFailure`, user interruption and cleanup stay silent.
 Completion consumption and the sound preference are shared across providers.
 
 Run `node scripts/verify-completion-sound-e2e.js [transcript]` for isolated

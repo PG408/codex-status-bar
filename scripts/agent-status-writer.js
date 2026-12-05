@@ -14,6 +14,7 @@ const { claudeSessionId, claudeSessionFields, providerFromArgs, canCompactClaude
 const { adaptDesktopHook } = require("./lib/claude-hook-source");
 const { turnDispatchFor } = require("./lib/codex-dispatch-rules");
 const { activityForEvent } = require("./lib/session-activity-rules");
+const { readClaudeBackgroundTasks } = require("./lib/claude-background-tasks");
 
 const event = process.argv[2] || "unknown";
 const provider = providerFromArgs();
@@ -271,6 +272,9 @@ function deriveVisibleState(facts) {
   if (main.state === "compacting") {
     return { state: "compacting", label: main.label || "Compacting", tool: main.tool || "", activity: "", subagentKey: "", startedAt: Number(main.startedAt || 0), turnId: main.turnId || "" };
   }
+  if (main.state === "background") {
+    return { state: "background", label: "Background", tool: "", activity: "", subagentKey: "", startedAt: Number(main.startedAt || 0), turnId: main.turnId || "" };
+  }
   if (runningSubagent) {
     return { state: "thinking", label: runningSubagent.label || subagentLabel(runningSubagent.kind, "running"), tool: runningSubagent.tool || "", activity: "subagent", subagentKey: runningSubagent.key, startedAt: Number(runningSubagent.startedAt || 0), turnId: main.turnId || runningSubagent.turnId || "" };
   }
@@ -427,10 +431,11 @@ function stateFor(payload, prev, facts, now, transcriptContext = {}, eventName =
     const startedAt = facts.main.startedAt || (sameTurn ? prev.taskRecord.startedAt : 0);
     const interrupted = readClaudeInterruption(transcript, facts.main.turnId, startedAt);
     const stopped = eventName === "Stop" && !isSubagentPayload(payload);
+    const background = facts.main.state === "background";
     taskRecord = { turnId: facts.main.turnId, startedAt, transcript,
-      state: interrupted ? "interrupted" : stopped ? (payload.claude_stop_failure ? "failed" : "completed")
+      state: interrupted ? "interrupted" : stopped ? (payload.claude_stop_failure ? "failed" : background ? "running" : "completed")
         : facts.main.state === "done" && sameTurn ? prev.taskRecord.state : "running",
-      completedAt: stopped && !interrupted && !payload.claude_stop_failure
+      completedAt: stopped && !background && !interrupted && !payload.claude_stop_failure
         ? (sameTurn && prev.taskRecord.state === "completed" ? prev.taskRecord.completedAt : now)
         : !stopped && sameTurn && facts.main.state === "done" ? prev.taskRecord.completedAt || 0 : 0 };
   }
@@ -468,6 +473,8 @@ function stateFor(payload, prev, facts, now, transcriptContext = {}, eventName =
     focusTarget: surface.focusTarget,
     transcript,
     taskRecord,
+    ...(provider === "claude" ? { backgroundTasks: facts.main.state === "background"
+      ? payload.claude_background_tasks || prev.backgroundTasks || [] : [] } : {}),
     turnDispatch: turnDispatchFor({ provider, event: eventName, turnId: facts.main.turnId, previous: prev,
       inSubagent: isSubagentPayload(payload), claudeCode: process.env.CLAUDECODE,
       isCodexDesktopProcess: surface.entrypoint === "codex-desktop" && surface.entrypointSource === "process",
@@ -708,10 +715,16 @@ function applyStateForEvent(inputPayload, options = {}) {
         return true;
       }
       if (!isActiveMainTurn(payload, facts, prev)) return false;
+      if (provider === "claude") {
+        payload.claude_background_tasks = payload.claude_stop_failure ? [] : readClaudeBackgroundTasks(
+          transcriptPath, payload.background_tasks, prev.backgroundTasks || []);
+      }
+      const background = provider === "claude" && payload.claude_background_tasks.length > 0;
       facts = {
-        ...updateMain(facts, { state: "done", label: "", tool: "", turnId: turnIdFor(payload) || facts.main.turnId, startedAt: 0 }),
-        subagents: provider === "claude" && !payload.claude_stop_failure && payload.background_tasks?.length
-          ? facts.subagents : {},
+        ...updateMain(facts, { state: background ? "background" : "done", label: background ? "Background" : "", tool: "",
+          turnId: turnIdFor(payload) || facts.main.turnId,
+          startedAt: background ? startedAt || prev.taskRecord?.startedAt || now : 0 }),
+        subagents: background ? facts.subagents : {},
         pendingUserInputs: {},
         ...(provider === "claude" ? { runningMainTools: {} } : {}),
       };

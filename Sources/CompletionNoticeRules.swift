@@ -188,7 +188,7 @@ enum CompletionNoticeRules {
             guard let session = byId[id] else { return false }
             guard !session.suppressCompletion else { return false }
             let newTurn = !session.turnId.isEmpty && session.turnId != unread.turnId
-            if newTurn || ["thinking", "tool", "compacting", "subagent"].contains(session.state) { return false }
+            if newTurn || ["thinking", "tool", "compacting", "subagent", "background"].contains(session.state) { return false }
             if session.provider == "claude" {
                 let focusedAt = context.claudeFocusedAt[session.claudeReadIdentity] ?? 0
                 if focusedAt.isFinite && focusedAt / 1000 > unread.completedAt { return false }
@@ -197,7 +197,7 @@ enum CompletionNoticeRules {
         }
         if let banner = result.banner {
             let session = byId[banner.sessionId]
-            let running = session.map { ["thinking", "tool", "compacting", "subagent"].contains($0.state) } ?? false
+            let running = session.map { ["thinking", "tool", "compacting", "subagent", "background"].contains($0.state) } ?? false
             let newTurn = session.map { !banner.completionTurnId.isEmpty && !$0.turnId.isEmpty && $0.turnId != banner.completionTurnId } ?? false
             let suppressed = session.map { $0.suppressCompletion && $0.turnId == banner.completionTurnId } ?? false
             let leftQueue = result.unread[banner.sessionId] == nil && (never || (!running && !newTurn))

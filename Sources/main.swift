@@ -8,6 +8,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         case idle
         case done
         case thinking
+        case background
         case tool
         case compacting
         case permission
@@ -97,6 +98,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         var termProgram: String
         var focusTarget: FocusTarget
         var activity: String
+        var backgroundTasks: [String]
         var activeSubagentKey: String
         var transcript: String
         var subagentTranscript: String
@@ -140,6 +142,7 @@ final class StatusController: NSObject, NSMenuDelegate {
             self.termProgram = object["termProgram"] as? String ?? object["term_program"] as? String ?? ""
             self.focusTarget = FocusTarget(object: object["focusTarget"] as? [String: Any])
             self.activity = object["activity"] as? String ?? ""
+            self.backgroundTasks = object["backgroundTasks"] as? [String] ?? []
             self.activeSubagentKey = object["activeSubagentKey"] as? String ?? ""
             self.transcript = object["transcript"] as? String ?? object["transcript_path"] as? String ?? ""
             self.subagentTranscript = object["subagentTranscript"] as? String ?? ""
@@ -978,7 +981,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func isActiveState(_ state: State) -> Bool {
         switch state {
-        case .thinking, .tool, .compacting, .permission, .needsInput, .waiting:
+        case .thinking, .tool, .compacting, .permission, .needsInput, .waiting, .background:
             return true
         case .idle, .done:
             return false
@@ -1078,7 +1081,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         updateStatusIconSource(lead: lead)
         let state = lead.effectiveState
         let label = SessionMenuRules.status(state: state.rawValue, unread: completionNotices.unread[lead.id] != nil).text
-        let startedAt = state == .thinking || state == .tool || state == .compacting ?
+        let startedAt = state == .thinking || state == .tool || state == .compacting || state == .background ?
             presentationStartedAt(for: lead) : 0
         logRender(state: state, label: label, startedAt: startedAt)
         render(state: state, startedAt: startedAt)
@@ -1091,11 +1094,26 @@ final class StatusController: NSObject, NSMenuDelegate {
             sessions: sessions.values.map { StatusBarIconSession(id: $0.id, provider: $0.provider, timestamp: $0.ts) })
     }
 
+    func settleClaudeBackground(_ session: inout Session, now: Double) {
+        guard session.provider == "claude", session.mainState == .background,
+              let tail = transcriptTail(ofFileAt: session.transcript) else { return }
+        let completedAt = TranscriptStateRules.backgroundCompletionTimestamp(in: tail, pending: session.backgroundTasks,
+            after: session.lastActivityAt, now: now)
+        guard completedAt > 0 else { return }
+        session.state = .done; session.mainState = .done
+        session.label = ""; session.mainLabel = ""
+        session.startedAt = 0; session.mainStartedAt = 0
+        session.completionState = "completed"; session.completedAt = completedAt
+        session.lastActivityAt = completedAt; session.rowActivityAt = completedAt
+        session.backgroundTasks = []
+    }
+
     func refreshEffectiveSessionStates(codexRunning: Bool) {
         let now = Date().timeIntervalSince1970
         let claudeRunning = claudeDesktopProcessExists(now: now)
         for id in Array(sessions.keys) {
             guard var session = sessions[id] else { continue }
+            settleClaudeBackground(&session, now: now)
             let subagentTerminalState = transcriptTerminalState(
                 session.subagentTranscript,
                 after: session.ts
@@ -1287,7 +1305,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func sessionTimer(for session: Session) -> String? {
         let startedAt = presentationStartedAt(for: session)
-        guard (session.effectiveState == .thinking || session.effectiveState == .tool || session.effectiveState == .compacting), startedAt > 0 else {
+        guard (session.effectiveState == .thinking || session.effectiveState == .tool || session.effectiveState == .compacting || session.effectiveState == .background), startedAt > 0 else {
             return nil
         }
         return elapsed(max(0, Int(Date().timeIntervalSince1970 - startedAt)))
@@ -1447,7 +1465,7 @@ final class StatusController: NSObject, NSMenuDelegate {
             if isArchivedThread(session) {
                 return false
             }
-            if [.permission, .needsInput, .tool, .thinking, .compacting, .waiting].contains(session.effectiveState) {
+            if [.permission, .needsInput, .tool, .thinking, .compacting, .waiting, .background].contains(session.effectiveState) {
                 return true
             }
             return !isDesktopSession(session) && session.pid > 0 && pidAlive(session.pid)

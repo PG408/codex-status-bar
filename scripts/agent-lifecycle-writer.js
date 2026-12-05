@@ -110,6 +110,14 @@ function writeLifecycleState(payload) {
     process.exit(0);
   }
 
+  if (provider === "claude" && prev.statusFacts?.main?.state === "background" &&
+      ["SessionStart", "SessionEnd"].includes(event)) {
+    writeJsonAtomic(statePath, { ...prev, transcript: transcriptPath, lastEvent: event,
+      ts: Date.now() / 1000, ...claudeSessionFields(payload, prev, process.env) });
+    if (event === "SessionStart") ensureStatusBarRunning({ scriptDir: __dirname, appPath });
+    process.exit(0);
+  }
+
   if (event === "SessionStart") {
     const now = Date.now() / 1000;
     const pid = Number(process.ppid || 0);

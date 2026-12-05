@@ -45,11 +45,17 @@ function runWriter(step, stateDir, sessionIndexPath, fixture) {
     payload.transcript_path = path.join(repoRoot, payload.transcript_fixture);
     delete payload.transcript_fixture;
   }
+  if (fixture.temporaryTranscript) {
+    payload.transcript_path = path.join(stateDir, "demo-transcript.jsonl");
+    if (step.transcriptAppend?.length) fs.appendFileSync(payload.transcript_path,
+      step.transcriptAppend.map(line => JSON.stringify(line)).join("\n") + "\n");
+  }
   const provider = step.provider || fixture.provider || requestedProvider || "codex";
   const environment = {
     ...process.env,
     HOME: stateDir,
     AGENT_STATUSBAR_DIR: stateDir,
+    AGENT_STATUSBAR_STATE_DIR: path.join(stateDir, "state.d"),
     CODEX_SESSION_INDEX_PATH: sessionIndexPath,
     AGENT_STATUSBAR_DISABLE_AUTO_LAUNCH: "1",
     AGENT_STATUSBAR_MIN_TOOL_VISIBLE_MS: "0",
@@ -105,6 +111,7 @@ function priority(session) {
     case "thinking":
     case "tool":
     case "compacting":
+    case "background":
       return 1;
     default:
       return 0;

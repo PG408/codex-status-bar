@@ -21,6 +21,45 @@ struct TranscriptTurnSnapshot: Equatable {
 }
 
 enum TranscriptStateRules {
+    // 待处理 ID 由 Stop 保存；只需在现有尾部读取中确认终止通知，不重复扫描启动历史。
+    static func backgroundCompletionTimestamp(in text: String, pending: [String], after activityAt: Double, now: Double) -> Double {
+        guard !pending.isEmpty, activityAt > 0 else { return 0 }
+        let notification = try! NSRegularExpression(pattern: "<task-notification>(.*?)</task-notification>", options: .dotMatchesLineSeparators)
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let seconds = ISO8601DateFormatter()
+        var finished = Set<String>()
+        var latestActivity = activityAt
+        for line in text.split(separator: "\n") {
+            guard let data = String(line).data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  object["isSidechain"] as? Bool != true else { continue }
+            let date = object["timestamp"] as? String ?? ""
+            let timestamp = (formatter.date(from: date) ?? seconds.date(from: date))?.timeIntervalSince1970 ?? 0
+            latestActivity = max(latestActivity, timestamp)
+            let message = object["message"] as? [String: Any]
+            let content = message?["content"] as? String ?? (message?["content"] as? [[String: Any]])?
+                .compactMap { $0["text"] as? String }.joined(separator: "\n") ?? ""
+            if timestamp > activityAt && ["[Request interrupted by user]", "[Request interrupted by user for tool use]"].contains(content.trimmingCharacters(in: .whitespacesAndNewlines)) { return 0 }
+            let range = NSRange(content.startIndex..., in: content)
+            for match in notification.matches(in: content, range: range) {
+                guard let bodyRange = Range(match.range(at: 1), in: content) else { continue }
+                let body = String(content[bodyRange])
+                func tag(_ name: String) -> String {
+                    let regex = try! NSRegularExpression(pattern: "<\(name)>(.*?)</\(name)>", options: .dotMatchesLineSeparators)
+                    guard let match = regex.firstMatch(in: body, range: NSRange(body.startIndex..., in: body)),
+                          let range = Range(match.range(at: 1), in: body) else { return "" }
+                    return String(body[range]).trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                guard ["completed", "failed", "killed", "stopped"].contains(tag("status")) else { continue }
+                if !tag("tool-use-id").isEmpty { finished.insert("tool:" + tag("tool-use-id")) }
+                if !tag("task-id").isEmpty { finished.insert("task:" + tag("task-id")) }
+            }
+        }
+        let completedAt = latestActivity + 120
+        return Set(pending).isSubset(of: finished) && now >= completedAt ? completedAt : 0
+    }
+
     // 只恢复旧版 PreCompact 重启计时的形状；正常压缩继续使用原任务起点，不走此路径。
     static func idleClaudeCompactionTerminalState(
         in text: String, after promptTimestamp: Double, before compactTimestamp: Double, turnId: String

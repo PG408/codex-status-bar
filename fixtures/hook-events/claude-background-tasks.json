@@ -1,0 +1,68 @@
+{
+  "name": "claude-background-tasks",
+  "provider": "claude",
+  "temporaryTranscript": true,
+  "env": { "CLAUDE_CODE_HOST_SESSION_ID": "local_33333333-3333-4333-8333-333333333333" },
+  "steps": [
+    {
+      "event": "UserPromptSubmit",
+      "payload": { "session_id": "background-demo", "prompt_id": "background-1" },
+      "transcriptAppend": [
+        { "type": "user", "toolUseResult": { "backgroundTaskId": "bash-1" }, "message": { "content": [{ "type": "tool_result", "tool_use_id": "bash-call", "content": "Command running in background" }] } },
+        { "type": "user", "toolUseResult": { "isAsync": true }, "message": { "content": [{ "type": "tool_result", "tool_use_id": "agent-call", "content": "Async agent launched successfully ... agentId: agent-1" }] } },
+        { "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "monitor-call", "content": "Monitor started (task monitor-1, interval 5s)" }] } },
+        { "type": "user", "message": { "content": "<task-notification><task-id>monitor-1</task-id><tool-use-id>monitor-call</tool-use-id><status>running</status></task-notification>" } }
+      ]
+    },
+    {
+      "event": "Stop",
+      "capture": "claude-background",
+      "payload": { "session_id": "background-demo", "prompt_id": "background-1" },
+      "expect": { "sessions": { "claude-local_33333333-3333-4333-8333-333333333333": {
+        "state": "background", "label": "Background", "startedAt": "__NUMBER__",
+        "backgroundTasks": ["tool:agent-call", "tool:bash-call", "tool:monitor-call"]
+      } }, "sameTaskStart": true }
+    },
+    {
+      "event": "Stop",
+      "capture": "claude-background-bash",
+      "payload": { "session_id": "background-demo", "prompt_id": "background-1" },
+      "transcriptAppend": [
+        { "type": "user", "message": { "content": "<task-notification><task-id>agent-1</task-id><tool-use-id>agent-call</tool-use-id><status>failed</status></task-notification>" } },
+        { "type": "user", "message": { "content": "<task-notification><task-id>monitor-1</task-id><tool-use-id>monitor-call</tool-use-id><status>killed</status></task-notification>" } }
+      ],
+      "expect": { "sessions": { "claude-local_33333333-3333-4333-8333-333333333333": {
+        "state": "background", "backgroundTasks": ["tool:bash-call"]
+      } }, "sameTaskStart": true }
+    },
+    {
+      "event": "UserPromptSubmit",
+      "payload": { "session_id": "background-demo", "prompt_id": "background-2" },
+      "transcriptAppend": [
+        { "type": "user", "message": { "content": "<task-notification><task-id>bash-1</task-id><tool-use-id>bash-call</tool-use-id><status>completed</status></task-notification>" } }
+      ],
+      "expect": { "sessions": { "claude-local_33333333-3333-4333-8333-333333333333": { "state": "thinking" } } }
+    },
+    {
+      "event": "Stop",
+      "capture": "claude-background-done",
+      "payload": { "session_id": "background-demo", "prompt_id": "background-2" },
+      "expect": { "sessions": { "claude-local_33333333-3333-4333-8333-333333333333": { "state": "done", "backgroundTasks": [] } } }
+    },
+    { "event": "UserPromptSubmit", "payload": { "session_id": "background-demo", "prompt_id": "background-3" } },
+    {
+      "event": "Stop",
+      "capture": "claude-background-payload",
+      "payload": { "session_id": "background-demo", "prompt_id": "background-3", "background_tasks": [{ "task_id": "payload-only" }] },
+      "expect": { "sessions": { "claude-local_33333333-3333-4333-8333-333333333333": { "state": "background", "backgroundTasks": ["task:payload-only"] } } }
+    },
+    {
+      "event": "SessionEnd", "payload": { "session_id": "background-demo" },
+      "expect": { "sessions": { "claude-local_33333333-3333-4333-8333-333333333333": { "state": "background" } } }
+    },
+    {
+      "event": "SessionStart", "payload": { "session_id": "background-demo", "source": "resume" },
+      "expect": { "sessions": { "claude-local_33333333-3333-4333-8333-333333333333": { "state": "background" } } }
+    }
+  ]
+}

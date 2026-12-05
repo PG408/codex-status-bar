@@ -22,7 +22,7 @@ function hasDesktopCLIId(desktopSession) {
 
 // 压缩是未结束轮次的维护过程；相同 turn ID 不代表该轮仍在运行。
 function canCompactClaudeMain(main = {}, taskRecord) {
-  if (!["thinking", "tool", "compacting", "permission", "needs_input"].includes(main.state)) return false;
+  if (!["thinking", "tool", "compacting", "permission", "needs_input", "background"].includes(main.state)) return false;
   const sameTask = taskRecord && (!taskRecord.turnId || taskRecord.turnId === main.turnId);
   return !sameTask || !["completed", "interrupted", "failed"].includes(taskRecord.state);
 }

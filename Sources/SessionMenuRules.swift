@@ -54,7 +54,8 @@ struct SessionRowStatus: Equatable {
     enum Tone: String { case red, orange, blue, green, none }
     enum Kind: String { case running = "Running", needsAuth = "Needs auth", needsInput = "Needs input", done = "Done", idle = "Idle" }
     let kind: Kind
-    var text: String { kind.rawValue }
+    var background = false
+    var text: String { background ? "Background" : kind.rawValue }
     var tone: Tone {
         switch kind {
         case .running: return .blue
@@ -208,6 +209,7 @@ enum SessionMenuRules {
 
     static func status(state: String, unread: Bool = false) -> SessionRowStatus {
         switch state {
+        case "background": return SessionRowStatus(kind: .running, background: true)
         case "thinking", "tool", "compacting", "subagent": return SessionRowStatus(kind: .running)
         case "permission": return SessionRowStatus(kind: .needsAuth)
         case "needs_input": return SessionRowStatus(kind: .needsInput)

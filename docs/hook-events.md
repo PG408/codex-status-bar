@@ -22,7 +22,7 @@ subagent activity inside one session before deriving those fields.
 |---|---|
 | `provider` | `claude` for Claude desktop Code sessions. Missing means `codex`. |
 | `hostSessionId` | Claude desktop `local_<uuid>` identity from `CLAUDE_CODE_HOST_SESSION_ID`; separate from the hook's CLI `session_id`. |
-| `state` | One of `idle`, `done`, `thinking`, `tool`, `compacting`, `permission`, `needs_input`, or `waiting`. |
+| `state` | One of `idle`, `done`, `thinking`, `tool`, `compacting`, `permission`, `needs_input`, `waiting`, or Claude-only `background`. |
 | `label` | Short menu bar label such as `Thinking`, `Running cmd`, or `Awaiting permission`. |
 | `tool` | Raw tool name when available. |
 | `threadName` | Codex: latest matching `thread_name` from the session index, or `Side Chat` / `Unknown`. Claude: payload `session_title`, preserving the previous title when absent; Swift overlays current desktop metadata. |
@@ -131,7 +131,7 @@ nested processes, first completion, metadata arrival and canonical migration.
 | `SessionStart`, `source: compact` | Uses shared `PostCompact` handling for unfinished turns; preserves the task origin and pending input. Idle/ended turns remain unchanged. Claude has no `PostCompact` hook. |
 | `SessionStart`, `source: startup` / `resume` | Uses lifecycle startup handling. |
 | `SubagentStart` / child tool events / `SubagentStop` | Uses shared subagent facts. Stops without a corresponding active child are ignored. |
-| `Stop` | Records a normal main completion. Known child agents remain visible when `background_tasks` is nonempty. |
+| `Stop` | Completes only when both payload and main transcript report no pending background work. Otherwise writes blue `background` / `Background`, keeps timing, and supplies no completion evidence. |
 | `Notification` | Ignored; `PermissionRequest` already carries the permission transition. |
 
 `Edit`, `Write`, `MultiEdit`, and `NotebookEdit` display `Editing`. `Task` and
@@ -151,6 +151,24 @@ Codex compaction handling and child-agent compaction are unchanged.
 compaction, resume, tool activity, normal completion and StopFailure. The Claude
 end-to-end verifier additionally checks the terminal-record veto and silent
 read recovery described in [Lifecycle](lifecycle.md).
+
+Claude Stop takes the union of nonempty `background_tasks` and pending work in
+the main transcript. One bounded-line reverse scan at Stop recognizes Bash
+`backgroundTaskId`, async Agent results, and `Monitor started (task ...)`.
+Starts match `<task-notification>` by `<tool-use-id>`; only `completed`, `failed`,
+`killed`, and `stopped` terminate a task. Monitor progress notifications do not.
+Subagent transcripts are excluded. `backgroundTasks` stores pending `tool:` and
+payload `task:` identities; unknown payload shapes retain an unresolved marker.
+Background is still a running `taskRecord`, with zero `completedAt`, so it cannot
+authorize sounds, unread marks or completion notices. A new prompt resumes
+ordinary running work; the next Stop rechecks all pending work.
+
+The existing Swift transcript tail reader can settle Background after all saved
+identities have terminal notifications and two minutes have passed without new
+activity. Its stable completion timestamp is the last activity plus two minutes;
+the ordinary one-shot completion observer then authorizes the notice and sound.
+Missing/unreadable proof or an unresolved payload identity waits for a later Stop.
+Opening/closing the desktop session does not manufacture completion evidence.
 
 Claude main-thread ordinary tools are tracked in `statusFacts.runningMainTools`
 by `tool_use_id`. Each `PostToolUse` or `PostToolUseFailure` removes only its

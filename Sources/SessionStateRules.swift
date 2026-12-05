@@ -64,7 +64,7 @@ enum SessionStateRules {
     static func effectiveState(_ input: SessionStateRuleInput) -> String {
         let state = input.state
 
-        if ["thinking", "tool", "compacting", "permission", "needs_input", "waiting"].contains(state) {
+        if ["thinking", "tool", "compacting", "permission", "needs_input", "waiting", "background"].contains(state) {
             switch input.transcriptTerminalState {
             case .completed:
                 return "done"
@@ -105,7 +105,7 @@ enum SessionStateRules {
             return 3
         case "needs_input":
             return 2
-        case "thinking", "tool", "compacting":
+        case "thinking", "tool", "compacting", "background":
             return 1
         default:
             return 0

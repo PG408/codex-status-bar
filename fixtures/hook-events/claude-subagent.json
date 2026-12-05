@@ -138,7 +138,7 @@
       "expect": {
         "sessions": {
           "claude-local_11111111-1111-4111-8111-111111111111": {
-            "state": "thinking"
+            "state": "background"
           }
         }
       }
@@ -153,7 +153,7 @@
       "expect": {
         "sessions": {
           "claude-local_11111111-1111-4111-8111-111111111111": {
-            "state": "done"
+            "state": "background"
           }
         }
       }
@@ -168,7 +168,7 @@
       "expect": {
         "sessions": {
           "claude-local_11111111-1111-4111-8111-111111111111": {
-            "state": "done"
+            "state": "background"
           }
         },
         "unchanged": true

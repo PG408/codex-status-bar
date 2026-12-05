@@ -10,6 +10,7 @@ const path = require("path");
 // 子代理覆盖主轮来源、生命周期丢标记、Claude 环境误改 provider、权限/输入被一并屏蔽。
 // Desktop 进程继承 Claude 环境误抑制完成；App 清理遗漏前缀或误删自身配置。
 // Never 风险：哨兵误当默认值、小时清理丢队列、重启丢提示、明确出队不推进、切换时长未立即生效。
+// 后台风险：Bash/Agent/Monitor 漏识别、非终止通知提前收尾、Stop 误发提醒、兜底重复提醒。
 // 全部存储显式指向临时目录，回放生产写入器、规则和绘制方法。
 const root = path.resolve(__dirname, "..");
 const saveScreenshots = !process.argv.includes("--no-screenshots");
@@ -149,6 +150,19 @@ desktop.hook("Stop", "desktop-env-2", true);
 desktop.hook("SessionEnd", "desktop-env-2", true);
 desktop.capture("desktop-env-lifecycle-done");
 assert.ok(!fs.existsSync(path.join(env.AGENT_STATUSBAR_DIR, "state.d", "claude-local_inherited_codex_host.json")));
+const backgroundFixture = JSON.parse(fs.readFileSync(path.join(root, "fixtures/hook-events/claude-background-tasks.json")));
+const backgroundHost = backgroundFixture.env.CLAUDE_CODE_HOST_SESSION_ID;
+const backgroundTranscript = path.join(dir, "background-demo.jsonl");
+const backgroundMetadata = path.join(home, "Library/Application Support/Claude/claude-code-sessions/account/org", backgroundHost + ".json");
+fs.writeFileSync(backgroundMetadata, JSON.stringify({ sessionId: backgroundHost, cliSessionId: "background-demo" }));
+for (const step of backgroundFixture.steps) {
+  if (step.transcriptAppend?.length) fs.appendFileSync(backgroundTranscript, step.transcriptAppend.map(value => JSON.stringify(value)).join("\n") + "\n");
+  run(process.execPath, ["scripts/" + (["SessionStart", "SessionEnd"].includes(step.event) ? "agent-lifecycle-writer.js" : "agent-status-writer.js"), step.event, "--provider", "claude"], {
+    env: { ...env, ...backgroundFixture.env, CLAUDE_CODE_ENTRYPOINT: "claude-desktop" },
+    input: JSON.stringify({ ...step.payload, transcript_path: backgroundTranscript }),
+  });
+  if (step.capture) states[step.capture] = JSON.parse(fs.readFileSync(path.join(env.AGENT_STATUSBAR_STATE_DIR, "claude-" + backgroundHost + ".json")));
+}
 fs.writeFileSync(path.join(dir, "states.json"), JSON.stringify(states));
 const db = path.join(home, ".codex", "state_5.sqlite");
 run("sqlite3", [db, "pragma journal_mode=WAL; create table thread_read_receipts(thread_id text primary key,first_unread_turn integer,revision integer,last_published_turn integer); insert into thread_read_receipts values('codex',1,1,1),('cli',NULL,1,1);"]);
@@ -165,7 +179,7 @@ function block(signature) {
   assert.equal(depth, 0); return appSource.slice(start, end + 1);
 }
 const methods = ["notificationSnapshots()", "completionTimestamp(for", "playCompletionSoundIfNeeded()", "completionNoticeSessions()",
-  "updateCompletionNotices(", "markCompletionRead(_", "refreshThreadMetadata()", "sessionName(for", "surfaceTag(for",
+  "updateCompletionNotices(", "settleClaudeBackground(", "markCompletionRead(_", "refreshThreadMetadata()", "sessionName(for", "surfaceTag(for",
   "transcriptTerminalState(\n", "transcriptTail(ofFileAt", "applyTitle()", "applyCompletionBanner(_", "applyAccessibility(to",
   "refreshClaudeSessionMetadata(", "isDisappearedClaudeSession(_", "removeDeletedSessions()", "removeDeadSession(_", "statePathForSession(_", "isDeletedThread(_",
   "statusTitleLayout(label:", "statusTitleFont()", "statusTitleAttributes()", "measuredTextWidth(_", "statusIcon(provider:", "statusIconForeground()",
@@ -295,6 +309,35 @@ ${methods.map(name => block("    func " + name)).join("\n")}
         for id in ids { result.sessions[id] = ReplayController.Session(json: data[id]!, id: id) }
         return result
     }
+    let background = ReplayController(); background.playNotificationSounds = true
+    for frame in ["claude-background", "claude-background-bash", "claude-background-payload"] {
+        background.sessions["background"] = ReplayController.Session(json: data[frame]!, id: "background")
+        background.playCompletionSoundIfNeeded(); background.updateCompletionNotices()
+        let session = background.sessions["background"]!
+        check(session.mainState == .background && session.completionState == "running" && session.completedAt == 0 &&
+              session.startedAt > 0 && SessionMenuRules.status(state: "background").text == "Background" &&
+              SessionMenuRules.status(state: "background").tone == .blue && background.sounds.isEmpty &&
+              background.completionNotices.unread.isEmpty && background.completionNotices.banner == nil,
+              "background work retains blue status and timer without sound unread or notice: " + frame)
+    }
+    background.sessions["background"] = ReplayController.Session(json: data["claude-background-done"]!, id: "background")
+    background.playCompletionSoundIfNeeded(); background.playCompletionSoundIfNeeded()
+    check(background.sounds == ["Glass"] && background.completionNotices.unread.count == 1 &&
+          background.completionNotices.banner?.sessionId == "background", "final Claude Stop creates exactly one completion sound unread and notice")
+    let backgroundFallback = ReplayController(); backgroundFallback.playNotificationSounds = true
+    var fallbackSession = ReplayController.Session(json: data["claude-background-bash"]!, id: "background")
+    let fallbackNow = Date().timeIntervalSince1970
+    fallbackSession.lastActivityAt = fallbackNow - 300
+    fallbackSession.transcript = directory + "/background-fallback.jsonl"
+    let finishedTask: [String: Any] = ["type": "user", "timestamp": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: fallbackNow-121)),
+        "message": ["content": "<task-notification><tool-use-id>bash-call</tool-use-id><status>completed</status></task-notification>"]]
+    try JSONSerialization.data(withJSONObject: finishedTask).write(to: URL(fileURLWithPath: fallbackSession.transcript))
+    backgroundFallback.settleClaudeBackground(&fallbackSession, now: fallbackNow)
+    backgroundFallback.sessions["background"] = fallbackSession
+    backgroundFallback.playCompletionSoundIfNeeded(); backgroundFallback.playCompletionSoundIfNeeded()
+    check(fallbackSession.mainState == .done && backgroundFallback.sounds == ["Glass"] &&
+          backgroundFallback.completionNotices.unread.count == 1 && backgroundFallback.completionNotices.banner?.sessionId == "background",
+          "two-minute transcript fallback uses normal one-shot completion notifications")
     let dispatched = ReplayController()
     dispatched.playNotificationSounds = true
     let dispatchId = "dispatch-thread"

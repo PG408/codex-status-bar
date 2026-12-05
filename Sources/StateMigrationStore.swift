@@ -3,7 +3,8 @@ import Foundation
 enum StateMigrationRules {
     static func isValid(_ object: [String: Any], now: Double) -> Bool {
         guard let state = object["state"] as? String,
-              ["thinking", "tool", "compacting", "permission", "needs_input", "waiting", "done", "idle"].contains(state),
+              (["thinking", "tool", "compacting", "permission", "needs_input", "waiting", "done", "idle"].contains(state) ||
+               (state == "background" && object["provider"] as? String == "claude")),
               let timestamp = (object["ts"] as? NSNumber)?.doubleValue,
               timestamp.isFinite, timestamp > 0 else { return false }
         return !SessionStateRules.shouldRemoveSession(ts: timestamp, now: now)
