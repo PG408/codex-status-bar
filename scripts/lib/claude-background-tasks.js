@@ -24,8 +24,15 @@ function backgroundSignals(object) {
       started.push("tool:" + id);
     }
   }
-  if (object?.type !== "user" || blocks.some(block => block?.type === "tool_result")) return { started, finished };
-  const text = contentText(content);
+  let notificationContent;
+  if (object?.type === "queue-operation" && object.operation === "enqueue") {
+    notificationContent = object.content;
+  } else if (object?.attachment?.type === "queued_command") {
+    notificationContent = object.attachment.prompt;
+  } else if (object?.type === "user" && !blocks.some(block => block?.type === "tool_result")) {
+    notificationContent = content;
+  }
+  const text = contentText(notificationContent);
   for (const match of text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)) {
     const tag = name => match[1].match(new RegExp(`<${name}>([\\s\\S]*?)<\\/${name}>`))?.[1]?.trim() || "";
     if (!terminalStatuses.has(tag("status"))) continue;
