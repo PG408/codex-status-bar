@@ -6,7 +6,7 @@ const terminalStatuses = new Set(["completed", "failed", "killed", "stopped"]);
 function contentText(content) {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
-  return content.map(block => block?.text || "").join("\n");
+  return content.filter(block => block?.type === "text").map(block => block.text || "").join("\n");
 }
 
 // 只解析主对话记录；工具启动与终止通知按 tool-use-id 关联。
@@ -19,14 +19,12 @@ function backgroundSignals(object) {
     const id = block.tool_use_id;
     if (typeof id !== "string" || !id) continue;
     const result = object.toolUseResult || {};
-    const text = contentText(block.content);
-    let embedded = {};
-    try { embedded = JSON.parse(text); } catch {}
-    if (result.backgroundTaskId || embedded?.backgroundTaskId ||
-        result.isAsync === true || embedded?.isAsync === true ||
-        /Async agent launched successfully[\s\S]*agentId:\s*\S+/i.test(text) ||
-        /^Monitor started \(task\s+[^,\s)]+/i.test(text.trim())) started.push("tool:" + id);
+    const nonemptyId = value => typeof value === "string" && value.trim().length > 0;
+    if (nonemptyId(result.backgroundTaskId) || result.isAsync === true || nonemptyId(result.taskId)) {
+      started.push("tool:" + id);
+    }
   }
+  if (object?.type !== "user" || blocks.some(block => block?.type === "tool_result")) return { started, finished };
   const text = contentText(content);
   for (const match of text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)) {
     const tag = name => match[1].match(new RegExp(`<${name}>([\\s\\S]*?)<\\/${name}>`))?.[1]?.trim() || "";

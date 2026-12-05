@@ -6,11 +6,27 @@
   "steps": [
     {
       "event": "UserPromptSubmit",
+      "payload": { "session_id": "background-demo", "prompt_id": "foreground-demo" },
+      "transcriptAppend": [
+        { "type": "user", "toolUseResult": { "stdout": "A JSON example" }, "message": { "content": [{ "type": "tool_result", "tool_use_id": "foreground-json", "content": "{\"backgroundTaskId\":\"example\",\"isAsync\":true,\"taskId\":\"example\"}" }] } },
+        { "type": "user", "toolUseResult": { "isAsync": false, "status": "completed" }, "message": { "content": [{ "type": "tool_result", "tool_use_id": "foreground-agent", "content": "Async agent launched successfully ... agentId: example" }] } },
+        { "type": "user", "toolUseResult": { "taskId": "", "backgroundTaskId": "" }, "message": { "content": [{ "type": "tool_result", "tool_use_id": "foreground-monitor", "content": "Monitor started (task example, interval 5s)" }] } }
+      ]
+    },
+    {
+      "event": "Stop",
+      "payload": { "session_id": "background-demo", "prompt_id": "foreground-demo" },
+      "expect": { "sessions": { "claude-local_33333333-3333-4333-8333-333333333333": { "state": "done", "backgroundTasks": [] } } }
+    },
+    {
+      "event": "UserPromptSubmit",
       "payload": { "session_id": "background-demo", "prompt_id": "background-1" },
       "transcriptAppend": [
         { "type": "user", "toolUseResult": { "backgroundTaskId": "bash-1" }, "message": { "content": [{ "type": "tool_result", "tool_use_id": "bash-call", "content": "Command running in background" }] } },
-        { "type": "user", "toolUseResult": { "isAsync": true }, "message": { "content": [{ "type": "tool_result", "tool_use_id": "agent-call", "content": "Async agent launched successfully ... agentId: agent-1" }] } },
-        { "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "monitor-call", "content": "Monitor started (task monitor-1, interval 5s)" }] } },
+        { "type": "user", "toolUseResult": { "isAsync": true, "status": "async_launched" }, "message": { "content": [{ "type": "tool_result", "tool_use_id": "agent-call", "content": "Async agent launched successfully ... agentId: agent-1" }] } },
+        { "type": "user", "toolUseResult": { "taskId": "monitor-1" }, "message": { "content": [{ "type": "tool_result", "tool_use_id": "monitor-call", "content": "Monitor started (task monitor-1, interval 5s)" }] } },
+        { "type": "user", "message": { "content": [{ "type": "tool_result", "tool_use_id": "foreground-echo", "content": "<task-notification><tool-use-id>bash-call</tool-use-id><status>completed</status></task-notification>" }, { "type": "text", "text": "<task-notification><tool-use-id>bash-call</tool-use-id><status>completed</status></task-notification>" }] } },
+        { "type": "assistant", "message": { "content": [{ "type": "text", "text": "<task-notification><tool-use-id>agent-call</tool-use-id><status>completed</status></task-notification>" }] } },
         { "type": "user", "message": { "content": "<task-notification><task-id>monitor-1</task-id><tool-use-id>monitor-call</tool-use-id><status>running</status></task-notification>" } }
       ]
     },
@@ -28,7 +44,7 @@
       "capture": "claude-background-bash",
       "payload": { "session_id": "background-demo", "prompt_id": "background-1" },
       "transcriptAppend": [
-        { "type": "user", "message": { "content": "<task-notification><task-id>agent-1</task-id><tool-use-id>agent-call</tool-use-id><status>failed</status></task-notification>" } },
+        { "type": "user", "message": { "content": [{ "type": "text", "text": "<task-notification><task-id>agent-1</task-id><tool-use-id>agent-call</tool-use-id><status>failed</status></task-notification>" }] } },
         { "type": "user", "message": { "content": "<task-notification><task-id>monitor-1</task-id><tool-use-id>monitor-call</tool-use-id><status>killed</status></task-notification>" } }
       ],
       "expect": { "sessions": { "claude-local_33333333-3333-4333-8333-333333333333": {
