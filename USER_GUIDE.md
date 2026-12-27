@@ -147,6 +147,51 @@ Use `Reset Status` from the menu. State files are display records, not permanent
 storage. The app prunes corrupt, completed, idle, and inactive records according
 to its local cleanup rules.
 
+### The macOS menu bar stays visible over fullscreen video
+
+First check System Settings → Menu Bar → **Automatically hide and show the menu
+bar**. **In Full Screen Only** hides the bar during fullscreen use. Move the
+pointer away from the top edge and dismiss any open menus before testing.
+
+On macOS versions that run `MenuBarAgent`, a stuck menu-tracking state can keep
+the entire bar visible even when the setting is correct. Capture recent state
+immediately after reproducing the issue:
+
+```bash
+node scripts/diagnose-fullscreen-menubar.js > fullscreen-menubar.txt
+```
+
+The script reads a few preferences, process IDs, and recent system logs. It does
+not capture the screen, change settings, restart processes, or alter hooks.
+Use `--last 10m` to look further back (up to 15 minutes). Output may contain app
+and window titles; review it before posting it in an issue.
+
+Relevant `MenuBarAgent` messages include `mode=autoHide`,
+`shownBy: menuTracking`, `pointer exited hot region`, and
+`reveal blocked: menuTracking`. Menu tracking is normal while a menu is open;
+these messages are useful when the bar remains visible after menus are closed
+and the pointer has left the top edge. A Dock entry reporting a fullscreen Space
+can confirm that the video entered native fullscreen.
+
+In one macOS 27.2.1 investigation, the issue persisted with Agent Status Bar
+stopped. Restarting **MenuBarAgent** cleared the tracking hold while the same
+Firefox fullscreen Space remained active:
+
+```bash
+killall MenuBarAgent
+```
+
+macOS relaunches that user-session process. The menu bar may disappear briefly.
+This targets a different component from `SystemUIServer`; restarting
+`SystemUIServer` alone did not clear the observed hold. Fullscreen subsequently
+worked after the same Agent Status Bar build was relaunched. The original trigger
+was not established, so this recovery is not a permanent application fix.
+
+If the problem returns, capture the logs before recovery and note the last menu
+interaction, whether it followed a completion-notice click, and whether it also
+occurs with Agent Status Bar stopped. Avoid adding an automatic restart loop;
+preserving the failing state helps identify the trigger.
+
 ## Verify The Local Build
 
 Run:
@@ -160,6 +205,7 @@ node scripts/verify-menu-model.js
 node scripts/verify-rename-migration-e2e.js
 node scripts/verify-swift-state-rules.js
 node scripts/verify-preference-migration.js
+node scripts/verify-fullscreen-menubar-diagnostics.js
 ./build.sh
 ./script/build_and_run.sh --verify
 ```
