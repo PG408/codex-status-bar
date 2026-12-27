@@ -131,7 +131,7 @@ function block(signature) {
 }
 const methods = ["notificationSnapshots()", "completionTimestamp(for", "playCompletionSoundIfNeeded()", "completionNoticeSessions()",
   "updateCompletionNotices(", "markCompletionRead(_", "refreshThreadMetadata()", "sessionName(for", "surfaceTag(for",
-  "transcriptTerminalState(\n", "transcriptTail(ofFileAt", "applyTitle()", "applyCompletionBanner(_", "applyAccessibility(to",
+  "transcriptTerminalState(\n", "transcriptTail(ofFileAt", "applyTitle()", "applyCompletionBanner(_", "applyAccessibility(to", "applyStatusImage(_",
   "refreshClaudeSessionMetadata(", "isDisappearedClaudeSession(_", "removeDeletedSessions()", "removeDeadSession(_", "statePathForSession(_", "isDeletedThread(_",
   "statusTitleLayout(label:", "statusTitleFont()", "statusTitleAttributes()", "measuredTextWidth(_", "statusIcon(provider:", "statusIconForeground()",
   "render(state:", "playSoundIfNeeded(for", "activateSession(_", "handleCompletionNoticeClick(", "isArchivedThread(_", "performSessionShortcut()"];
@@ -209,6 +209,7 @@ ${block("    struct StatusTitleLayout {")}
     var openedSessionIds: [String] = []
     func openSession(_ session: Session) { openedSessionIds.append(session.id) }
     let applicationIcons = TestIcons()
+    var statusAppearanceRefresh = StatusAppearanceRefreshGate()
     let statusBitmapRenderer = StatusItemBitmapRenderer()
     var activeState: State = .done
     var activeProvider = "codex"
@@ -646,7 +647,7 @@ ${methods.map(name => block("    func " + name)).join("\n")}
 `;
 fs.writeFileSync(path.join(dir, "Replay.swift"), source);
 const sources = ["SettingsPanelRules", "SettingsPanelView", "SettingsChoicePanel", "GlobalShortcutRules", "GlobalShortcutUI", "NotificationSoundRules", "StatusBarTitleRules", "CompletionNoticeRules", "CompletionUnreadStore", "SessionMenuRules", "MenuViews",
-  "TaskTimingStore", "SessionStateRules", "TranscriptStateRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "StatusItemBitmapRenderer", "StatusBarIconRules", "ApplicationStatusIconRenderer"];
+  "TaskTimingStore", "SessionStateRules", "TranscriptStateRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules", "ThreadMetadataStore", "StatusItemBitmapRenderer", "StatusAppearanceRefreshGate", "StatusBarIconRules", "ApplicationStatusIconRenderer"];
 try {
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), path.join(dir, "Replay.swift"), "-o", path.join(dir, "replay"), "-framework", "Cocoa"]);
   console.log(run(path.join(dir, "replay"), []));

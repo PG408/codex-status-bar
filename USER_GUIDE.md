@@ -160,6 +160,7 @@ node scripts/verify-menu-model.js
 node scripts/verify-rename-migration-e2e.js
 node scripts/verify-swift-state-rules.js
 node scripts/verify-preference-migration.js
+node scripts/verify-redraw-regression.js
 ./build.sh
 ./script/build_and_run.sh --verify
 ```

@@ -55,7 +55,7 @@ function block(signature) {
   assert.equal(depth, 0); return main.slice(start, end + 1);
 }
 const methods = ["updateStatusIconSource(lead:", "render(state:", "synchronizeIconAnimation()", "advanceIconAnimation()",
-  "icon(for", "applyTitle()", "applyIconOnlyStatus(to", "applyCompletionBanner(_", "applyAccessibility(to",
+  "icon(for", "applyTitle()", "applyIconOnlyStatus(to", "applyCompletionBanner(_", "applyAccessibility(to", "applyStatusImage(_",
   "statusTitleLayout(label:", "statusTitleFont()", "statusTitleAttributes()", "measuredTextWidth(_", "currentStatusTimer()", "currentElapsedSeconds()", "elapsed(_",
   "sessionName(for", "statusIcon(provider:", "statusIconForeground()", "installStatusAppearanceObservation()", "menuWillOpen(_"];
 const source = `
@@ -117,6 +117,7 @@ ${block('        if defaults.object(forKey: "showSessionName") != nil {')}
     var completionNotices = CompletionNoticeState()
     var menuIsOpen = false
     var statusAppearanceObservation: NSKeyValueObservation?
+    var statusAppearanceRefresh = StatusAppearanceRefreshGate()
     var useInstalledIcons = false
     let statusIconWidth: CGFloat = 18, statusIconLeftInset: CGFloat = 1, statusIconTextGap: CGFloat = 5,
         statusIconTimerGap: CGFloat = 2, statusTextTimerGap: CGFloat = 6, statusTimerSafetyPadding: CGFloat = 1, statusVerticalInset: CGFloat = 2
@@ -726,7 +727,7 @@ ${block("func toggleSessionName()")}
 `;
 fs.writeFileSync(path.join(dir, "Replay.swift"), source);
 try {
-  const sources = ["ApplicationIconStore", "ApplicationStatusIconRenderer", "StatusBarIconRules", "StatusItemBitmapRenderer", "SessionMenuRules", "SessionStateRules", "TranscriptStateRules", "StatusBarTitleRules", "CompletionNoticeRules", "NotificationSoundRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules"];
+  const sources = ["ApplicationIconStore", "ApplicationStatusIconRenderer", "StatusBarIconRules", "StatusItemBitmapRenderer", "StatusAppearanceRefreshGate", "SessionMenuRules", "SessionStateRules", "TranscriptStateRules", "StatusBarTitleRules", "CompletionNoticeRules", "NotificationSoundRules", "ClaudeSessionMetadataStore", "ClaudeSessionMetadataRules"];
   run("/usr/bin/swiftc", [...sources.map(name => path.join(root, "Sources", name + ".swift")), path.join(dir, "Replay.swift"), "-o", path.join(dir, "replay"), "-framework", "Cocoa"]);
   console.log(run(path.join(dir, "replay"), []));
 } finally { console.log("Report: " + path.join(dir, "report.json")); }
