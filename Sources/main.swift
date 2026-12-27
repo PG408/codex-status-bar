@@ -192,6 +192,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     var lastObservedMenuSecond: Int?
     var menuIsOpen = false
     var statusAppearanceObservation: NSKeyValueObservation?
+    var statusAppearanceRefresh = StatusAppearanceRefreshGate()
     var menuLayoutFrozen = false
     var sessionMenuWidth = SessionMenuRules.minimumMenuWidth
     var sessionMenuTimeWidth: CGFloat = 74
@@ -307,8 +308,17 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func installStatusAppearanceObservation() {
         guard let button = statusItem.button else { return }
+        statusAppearanceRefresh.recordRenderedAppearance(button.effectiveAppearance.name.rawValue)
         statusAppearanceObservation = button.observe(\.effectiveAppearance, options: [.new]) { [weak self] _, _ in
-            DispatchQueue.main.async { self?.applyTitle() }
+            guard let self, self.statusAppearanceRefresh.requestRefresh() else { return }
+            // AppKit temporarily changes appearance while snapshotting menu bar items.
+            // Wait until that operation finishes and compare the settled appearance.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, let button = self.statusItem.button else { return }
+                if self.statusAppearanceRefresh.resolveRefresh(button.effectiveAppearance.name.rawValue) {
+                    self.applyTitle()
+                }
+            }
         }
     }
 
@@ -1666,6 +1676,7 @@ final class StatusController: NSObject, NSMenuDelegate {
 
     func applyTitle() {
         guard let button = statusItem.button else { return }
+        statusAppearanceRefresh.recordRenderedAppearance(button.effectiveAppearance.name.rawValue)
         if let banner = CompletionNoticeRules.visibleBanner(completionNotices,
             now: Date().timeIntervalSince1970) {
             applyCompletionBanner(banner, to: button)
@@ -1726,25 +1737,20 @@ final class StatusController: NSObject, NSMenuDelegate {
             statusIconForeground().rawValue,
         ].joined(separator: "|")
 
-        statusItem.length = layout.itemWidth
-        button.title = ""
-        button.attributedTitle = NSAttributedString(string: "")
+        var image: NSImage!
         button.effectiveAppearance.performAsCurrentDrawingAppearance {
-            button.image = statusBitmapRenderer.image(cacheKey: cacheKey, content: content)
+            image = statusBitmapRenderer.image(cacheKey: cacheKey, content: content)
         }
-        button.imagePosition = .imageOnly
-        button.imageScaling = .scaleNone
+        // Assign outside the temporary drawing appearance to avoid triggering
+        // nested appearance notifications during AppKit's status-item snapshot.
+        applyStatusImage(image, width: layout.itemWidth, scaling: .scaleNone, to: button)
         if !parts.sessionName.isEmpty { button.toolTip = fullName + " — " + displayStatus.text }
         applyAccessibility(to: button, label: [parts.sessionName, label].filter { !$0.isEmpty }.joined(separator: ", "), timer: displayedTimer)
     }
 
     func applyIconOnlyStatus(to button: NSStatusBarButton) {
-        statusItem.length = NSStatusItem.squareLength
-        button.title = ""
-        button.attributedTitle = NSAttributedString(string: "")
-        button.image = icon(for: activeState, frame: frameIndex)
-        button.imagePosition = .imageOnly
-        button.imageScaling = .scaleProportionallyDown
+        applyStatusImage(icon(for: activeState, frame: frameIndex), width: NSStatusItem.squareLength,
+                         scaling: .scaleProportionallyDown, to: button)
         applyAccessibility(to: button, label: "", timer: "")
     }
 
@@ -1756,16 +1762,22 @@ final class StatusController: NSObject, NSMenuDelegate {
             iconRect: NSRect(x: statusIconLeftInset, y: (height - statusIconWidth) / 2, width: statusIconWidth, height: statusIconWidth),
             label: banner.label, labelRect: NSRect(x: layout.textX, y: 0, width: layout.textWidth, height: height),
             timer: "", timerRect: .zero, font: statusTitleFont(), textColor: .labelColor)
-        statusItem.length = layout.itemWidth
-        button.title = ""
-        button.attributedTitle = NSAttributedString(string: "")
+        var image: NSImage!
         button.effectiveAppearance.performAsCurrentDrawingAppearance {
-            button.image = statusBitmapRenderer.image(cacheKey: "notice|\(banner.kind)|\(banner.provider)|\(banner.label)|\(button.effectiveAppearance.name.rawValue)|\(statusIconForeground().rawValue)", content: content)
+            image = statusBitmapRenderer.image(cacheKey: "notice|\(banner.kind)|\(banner.provider)|\(banner.label)|\(button.effectiveAppearance.name.rawValue)|\(statusIconForeground().rawValue)", content: content)
         }
-        button.imagePosition = .imageOnly
-        button.imageScaling = .scaleNone
+        applyStatusImage(image, width: layout.itemWidth, scaling: .scaleNone, to: button)
         button.toolTip = banner.name + " — " + banner.displayStatus.text
         applyAccessibility(to: button, label: banner.label, timer: "")
+    }
+
+    func applyStatusImage(_ image: NSImage, width: CGFloat, scaling: NSImageScaling,
+                          to button: NSStatusBarButton) {
+        if statusItem.length != width { statusItem.length = width }
+        if !button.title.isEmpty { button.title = "" }
+        if button.image !== image { button.image = image }
+        if button.imagePosition != .imageOnly { button.imagePosition = .imageOnly }
+        if button.imageScaling != scaling { button.imageScaling = scaling }
     }
 
     func applyAccessibility(to button: NSStatusBarButton, label: String, timer: String) {
