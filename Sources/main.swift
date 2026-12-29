@@ -17,7 +17,7 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    let statusMenu = NSMenu()
+    var statusMenu = NSMenu()
     var defaultStateDir: String { (RuntimeEnvironment.dataRoot() as NSString).appendingPathComponent("state.d") }
     var defaultLegacyStatePath: String { (RuntimeEnvironment.dataRoot() as NSString).appendingPathComponent("state.json") }
     let defaultThreadMetadataPath = (NSHomeDirectory() as NSString).appendingPathComponent(".codex/state_5.sqlite")
@@ -277,8 +277,7 @@ final class StatusController: NSObject, NSMenuDelegate {
             playNotificationSounds = defaults.bool(forKey: "playNotificationSounds")
         }
 
-        statusMenu.delegate = self
-        statusItem.menu = statusMenu
+        installStatusMenu()
         statusItem.isVisible = true
         if let button = statusItem.button {
             button.imageScaling = .scaleProportionallyDown
@@ -328,7 +327,18 @@ final class StatusController: NSObject, NSMenuDelegate {
         menuIsOpen = false
         menuLayoutFrozen = false
         sessionMenuItems.removeAll()
-        DispatchQueue.main.async { [weak self] in self?.applyTitle() }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.applyTitle()
+            if !self.menuIsOpen { self.installStatusMenu() }
+        }
+    }
+
+    // NSMenu 复用时会沿用上次打开的宽度，长标题消失后菜单不会变窄；每次关闭后换新的菜单对象。
+    func installStatusMenu() {
+        statusMenu = NSMenu()
+        statusMenu.delegate = self
+        statusItem.menu = statusMenu
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {

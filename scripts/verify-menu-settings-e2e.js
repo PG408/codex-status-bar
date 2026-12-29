@@ -71,8 +71,8 @@ function block(signature) {
   assert.equal(depth, 0); return main.slice(start, end + 1);
 }
 const initialization = block("    override init()");
-const restore = initialization.slice(initialization.indexOf("        let defaults = UserDefaults.standard"), initialization.indexOf("        statusMenu.delegate = self"));
-let controller = main.slice(main.indexOf("final class StatusController"), main.lastIndexOf("\nlet app ="));
+const restore = initialization.slice(initialization.indexOf("        let defaults = UserDefaults.standard"), initialization.indexOf("        installStatusMenu()"));
+let controller = main.slice(main.indexOf("final class StatusController"), main.lastIndexOf("\nRuntimeEnvironment.clearInheritedAgentEnvironment()"));
 controller = controller.replace(initialization, "    override init() { super.init()\n" + restore + "\n globalShortcut = GlobalShortcutPreferences.load()\n }");
 controller = controller.replace(block("    @objc func setSessionShortcut()"), "    @objc func setSessionShortcut() { shortcutRequests += 1 }");
 controller = controller.replace(block("    @objc func revealStateFile()"), "    @objc func revealStateFile() { directoryRequests += 1 }");
@@ -222,7 +222,21 @@ ${controller}
               "Settings is one 260pt custom view without nested menus")
         check(c.settingsPanelState().version != "—" && !c.settingsPanelState().version.isEmpty, "Settings reads existing application version without changing it")
         check(c.sessionMenuWidth == 560 && c.statusMenu.items.compactMap(\\.view).allSatisfy { $0.frame.width == c.sessionMenuWidth }, "long content stops at 560pt and every custom view shares width")
-        c.menuDidClose(c.statusMenu); c.replayScreenWidth = 1000; c.menuNeedsUpdate(c.statusMenu)
+        // 经真实状态栏图标连续打开两次：内容变窄后，菜单窗口必须立即变窄，不能沿用上次宽度。
+        c.menuDidClose(c.statusMenu); c.installStatusMenu()
+        for (screen, expected) in [(CGFloat(2000), CGFloat(560)), (1000, 400)] {
+            c.replayScreenWidth = screen
+            var opened: CGFloat = 0
+            let probe = Timer(timeInterval: 0.3, repeats: false) { _ in
+                opened = c.statusMenu.items.compactMap(\\.view).first?.window?.contentView?.bounds.width ?? 0
+                c.statusMenu.cancelTrackingWithoutAnimation()
+            }
+            RunLoop.main.add(probe, forMode: .common)
+            c.statusItem.button!.performClick(nil)
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            check(opened == expected && c.sessionMenuWidth == expected, "status item menu reopens at current content width " + String(describing: opened))
+        }
+        c.menuNeedsUpdate(c.statusMenu)
         check(c.sessionMenuWidth == 400, "screen visible width limits menu to forty percent")
         c.menuDidClose(c.statusMenu); c.replayScreenWidth = 2000; c.menuNeedsUpdate(c.statusMenu)
         let tags = (c.statusMenu.items.first!.view as! SessionSummaryView).subviews.compactMap { $0 as? SessionSummaryTagView }
