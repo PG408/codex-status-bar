@@ -68,7 +68,7 @@ const checks = [
   ["Swift shows only CLI surface labels", swift.includes("SessionMenuRules.surfaceTag(provider:") && swift.includes('isCLI: surfaceTag(for: session) == "CLI"') && !swift.includes('return "APP"')],
   ["Swift retains internal compacting while presenting Running", swift.includes("case compacting") && swift.includes('case "thinking", "tool", "compacting", "subagent"')],
   ["Swift supports user-input requests", swift.includes('case needsInput = "needs_input"') && swift.includes('SessionMenuRules.status(state: state.rawValue)') && swift.includes('"Needs input"')],
-  ["Swift renders user-input requests without a timer", swift.includes('let startedAt = state == .thinking || state == .tool || state == .compacting ?') && swift.includes('presentationStartedAt(for: lead) : 0')],
+  ["Swift renders user-input requests without a timer", swift.includes('let startedAt = state == .thinking || state == .tool || state == .compacting || state == .background ?') && swift.includes('presentationStartedAt(for: lead) : 0')],
   ["Swift uses shared orange input dots", swift.includes('case .needsInput: return .orange') && swift.includes('case .orange: return .systemOrange')],
   ["Swift performs background startup hook repair", swift.includes("scheduleStartupHookRepair") && swift.includes("DispatchQueue.global")],
   ["Swift can reinstall hooks from app bundle", swift.includes("install-agent-statusbar.js") && swift.includes("runHookInstaller")],
