@@ -190,6 +190,11 @@ final class StatusController: NSObject, NSMenuDelegate {
     var codexDesktopProcessCache = TimedBooleanCache()
     var claudeDesktopProcessCache = TimedBooleanCache()
     var desktopSessionProcessCaches: [Int32: TimedBooleanCache] = [:]
+    var stateFileListing: (directory: String, modified: Date, names: [String])?
+    var migratedStateFiles: [String: Date]?
+    var migrationPending = false
+    var measuredTextWidths: [String: CGFloat] = [:]
+    var transcriptStates: [String: (size: UInt64, modified: Date, state: TranscriptTerminalState)] = [:]
     var lastMaintenanceTickAt: TimeInterval?
     var lastObservedActiveElapsedSecond: Int?
     var lastObservedMenuSecond: Int?
@@ -743,16 +748,41 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
     }
 
+    func modificationDate(_ path: String) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+    }
+
+    // 增删文件会改变目录修改时间；目录没变时沿用上次的文件名。先取时间再列目录，避免漏掉期间的变化。
     func stateFileNames() -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: stateDir)) ?? []).filter { $0.hasSuffix(".json") }
+        let stateDir = self.stateDir
+        let modified = modificationDate(stateDir)
+        if let modified, let cached = stateFileListing, cached.directory == stateDir, cached.modified == modified { return cached.names }
+        let names = ((try? FileManager.default.contentsOfDirectory(atPath: stateDir)) ?? []).filter { $0.hasSuffix(".json") }
+        stateFileListing = modified.map { (stateDir, $0, names) }
+        return names
+    }
+
+    func stateFileModificationDates() -> [String: Date] {
+        let directory = stateDir as NSString
+        return stateFileNames().reduce(into: [:]) { result, file in
+            result[file] = modificationDate(directory.appendingPathComponent(file))
+        }
     }
 
     @discardableResult
     func reloadSessions() -> Bool {
-        let migration = migrateClaudeStateFiles()
+        var modified = stateFileModificationDates()
+        var migration = ClaudeStateMigrationResult()
+        // 迁移要解析全部状态文件，只在文件有变化或上次有未完成的迁移时执行。
+        if modified != migratedStateFiles || migrationPending {
+            migratedStateFiles = modified
+            migration = migrateClaudeStateFiles()
+            migrationPending = !migration.supersededFiles.isEmpty
+            if migration.changed { modified = stateFileModificationDates() }
+        }
         let sessionIndexChanged = refreshSessionIndex()
         let deletedThreadsChanged = refreshDeletedThreads()
-        let files = stateFileNames().filter { !migration.supersededFiles.contains($0) }
+        let files = modified.keys.filter { !migration.supersededFiles.contains($0) }
         if files.isEmpty {
             let changed = loadLegacyStateIfNeeded()
             let hadMetadata = !threadMetadata.isEmpty
@@ -778,9 +808,7 @@ final class StatusController: NSObject, NSMenuDelegate {
         let fm = FileManager.default
         for file in files {
             let fullPath = (stateDir as NSString).appendingPathComponent(file)
-            guard let attrs = try? fm.attributesOfItem(atPath: fullPath),
-                  let mtime = attrs[.modificationDate] as? Date else { continue }
-            if fileMTimes[file] == mtime { continue }
+            guard let mtime = modified[file], fileMTimes[file] != mtime else { continue }
             fileMTimes[file] = mtime
             guard let data = fm.contents(atPath: fullPath),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -1368,29 +1396,17 @@ final class StatusController: NSObject, NSMenuDelegate {
             now: Date().timeIntervalSince1970,
             ttl: maintenanceInterval
         ) { [unowned self] in
-            let command = self.processCommand(pid: pid)
-            return SessionStateRules.isDesktopHostCommand(command)
+            SessionStateRules.isDesktopHostCommand(self.processPath(pid: pid))
         }
         desktopSessionProcessCaches[pid] = cache
         return result
     }
 
-    func processCommand(pid: Int32) -> String {
+    // 只需可执行文件路径；用系统调用查询，不在主线程启动 ps 并等待。
+    func processPath(pid: Int32) -> String {
         guard pid > 0 else { return "" }
-        let process = Process()
-        let pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/bin/ps")
-        process.arguments = ["-p", String(pid), "-o", "command="]
-        process.standardOutput = pipe
-        process.standardError = Pipe()
-        do {
-            try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        } catch {
-            return ""
-        }
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        return proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 ? String(cString: buffer) : ""
     }
 
     func stopLegacyStatusBar() {
@@ -1611,8 +1627,17 @@ final class StatusController: NSObject, NSMenuDelegate {
     func transcriptTerminalState(
         _ path: String, after stateTimestamp: Double, provider: String = "codex", turnId: String = ""
     ) -> TranscriptTerminalState {
-        guard !path.isEmpty, let tail = transcriptTail(ofFileAt: path) else { return .none }
-        return TranscriptStateRules.terminalState(in: tail, after: stateTimestamp, provider: provider, turnId: turnId)
+        guard !path.isEmpty, let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let size = (attrs[.size] as? NSNumber)?.uint64Value,
+              let modified = attrs[.modificationDate] as? Date else { return .none }
+        // 对话记录没有新内容时，相同查询的结果不变，不重复读取和解析。
+        let key = [path, String(stateTimestamp), provider, turnId].joined(separator: "\u{1f}")
+        if let cached = transcriptStates[key], cached.size == size, cached.modified == modified { return cached.state }
+        guard let tail = transcriptTail(ofFileAt: path) else { return .none }
+        let state = TranscriptStateRules.terminalState(in: tail, after: stateTimestamp, provider: provider, turnId: turnId)
+        if transcriptStates.count > 500 { transcriptStates.removeAll() }
+        transcriptStates[key] = (size, modified, state)
+        return state
     }
 
     func transcriptTail(ofFileAt path: String) -> String? {
@@ -1712,14 +1737,13 @@ final class StatusController: NSObject, NSMenuDelegate {
         }
         let displayStatus = SessionMenuRules.status(state: activeState.rawValue,
             unread: activeSessionId.map { completionNotices.unread[$0] != nil } ?? false)
-        button.toolTip = displayStatus.text
         let fullName = activeSessionId.flatMap { sessions[$0] }.map { sessionName(for: $0) } ?? ""
         let parts = StatusBarTitleRules.parts(name: fullName, hasVisibleSession: activeHasVisibleSession,
             state: activeState.rawValue, unread: activeSessionId.map { completionNotices.unread[$0] != nil } ?? false,
             timer: currentStatusTimer(),
             showSessionName: showSessionName, showStatusText: showStatusText, showTimer: showTimer)
         if parts.iconOnly {
-            applyIconOnlyStatus(to: button)
+            applyIconOnlyStatus(to: button, toolTip: displayStatus.text)
             return
         }
 
@@ -1765,25 +1789,29 @@ final class StatusController: NSObject, NSMenuDelegate {
             statusIconForeground().rawValue,
         ].joined(separator: "|")
 
-        statusItem.length = layout.itemWidth
-        button.title = ""
-        button.attributedTitle = NSAttributedString(string: "")
+        var image: NSImage?
         button.effectiveAppearance.performAsCurrentDrawingAppearance {
-            button.image = statusBitmapRenderer.image(cacheKey: cacheKey, content: content)
+            image = statusBitmapRenderer.image(cacheKey: cacheKey, content: content)
         }
-        button.imagePosition = .imageOnly
-        button.imageScaling = .scaleNone
-        if !parts.sessionName.isEmpty { button.toolTip = fullName + " — " + displayStatus.text }
+        updateButton(button, image: image, length: layout.itemWidth, scaling: .scaleNone,
+                     toolTip: parts.sessionName.isEmpty ? displayStatus.text : fullName + " — " + displayStatus.text)
         applyAccessibility(to: button, label: [parts.sessionName, label].filter { !$0.isEmpty }.joined(separator: ", "), timer: displayedTimer)
     }
 
-    func applyIconOnlyStatus(to button: NSStatusBarButton) {
-        statusItem.length = NSStatusItem.squareLength
-        button.title = ""
-        button.attributedTitle = NSAttributedString(string: "")
-        button.image = icon(for: activeState, frame: frameIndex)
-        button.imagePosition = .imageOnly
-        button.imageScaling = .scaleProportionallyDown
+    // 图标动画每秒刷新多次；重复写入相同属性也会触发 AppKit 重新布局，所以只写变化的部分。
+    func updateButton(_ button: NSStatusBarButton, image: NSImage?, length: CGFloat,
+                      scaling: NSImageScaling, toolTip: String) {
+        if statusItem.length != length { statusItem.length = length }
+        if !button.title.isEmpty { button.title = "" }
+        if button.image !== image { button.image = image }
+        if button.imagePosition != .imageOnly { button.imagePosition = .imageOnly }
+        if button.imageScaling != scaling { button.imageScaling = scaling }
+        if button.toolTip != toolTip { button.toolTip = toolTip }
+    }
+
+    func applyIconOnlyStatus(to button: NSStatusBarButton, toolTip: String) {
+        updateButton(button, image: icon(for: activeState, frame: frameIndex), length: NSStatusItem.squareLength,
+                     scaling: .scaleProportionallyDown, toolTip: toolTip)
         applyAccessibility(to: button, label: "", timer: "")
     }
 
@@ -1795,15 +1823,12 @@ final class StatusController: NSObject, NSMenuDelegate {
             iconRect: NSRect(x: statusIconLeftInset, y: (height - statusIconWidth) / 2, width: statusIconWidth, height: statusIconWidth),
             label: banner.label, labelRect: NSRect(x: layout.textX, y: 0, width: layout.textWidth, height: height),
             timer: "", timerRect: .zero, font: statusTitleFont(), textColor: .labelColor)
-        statusItem.length = layout.itemWidth
-        button.title = ""
-        button.attributedTitle = NSAttributedString(string: "")
+        var image: NSImage?
         button.effectiveAppearance.performAsCurrentDrawingAppearance {
-            button.image = statusBitmapRenderer.image(cacheKey: "notice|\(banner.kind)|\(banner.provider)|\(banner.label)|\(button.effectiveAppearance.name.rawValue)|\(statusIconForeground().rawValue)", content: content)
+            image = statusBitmapRenderer.image(cacheKey: "notice|\(banner.kind)|\(banner.provider)|\(banner.label)|\(button.effectiveAppearance.name.rawValue)|\(statusIconForeground().rawValue)", content: content)
         }
-        button.imagePosition = .imageOnly
-        button.imageScaling = .scaleNone
-        button.toolTip = banner.name + " — " + banner.displayStatus.text
+        updateButton(button, image: image, length: layout.itemWidth, scaling: .scaleNone,
+                     toolTip: banner.name + " — " + banner.displayStatus.text)
         applyAccessibility(to: button, label: banner.label, timer: "")
     }
 
@@ -1849,7 +1874,11 @@ final class StatusController: NSObject, NSMenuDelegate {
     }
 
     func measuredTextWidth(_ text: String) -> CGFloat {
-        (text as NSString).size(withAttributes: statusTitleAttributes()).width
+        if let width = measuredTextWidths[text] { return width }
+        let width = (text as NSString).size(withAttributes: statusTitleAttributes()).width
+        if measuredTextWidths.count > 200 { measuredTextWidths.removeAll() }
+        measuredTextWidths[text] = width
+        return width
     }
 
     func currentStatusTimer() -> String {

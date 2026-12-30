@@ -135,7 +135,7 @@ function block(signature) {
   while (depth && ++end < main.length) { if (main[end] === "{") depth++; if (main[end] === "}") depth--; }
   assert.equal(depth, 0); return main.slice(start, end + 1);
 }
-const methods = ["visibleMenuSessions()", "refreshEffectiveSessionStates(codexRunning:", "effectiveState(\n", "clearInterruptedClaudeTools(_", "transcriptTerminalState(\n", "transcriptTail(ofFileAt"];
+const methods = ["visibleMenuSessions()", "refreshEffectiveSessionStates(codexRunning:", "settleClaudeBackground(_", "effectiveState(\n", "clearInterruptedClaudeTools(_", "transcriptTerminalState(\n", "transcriptTail(ofFileAt"];
 const source = `
 import Foundation
 import Darwin
@@ -148,6 +148,7 @@ ${block("    struct Session {")}
     var hideIdleAfter: Double = 300
     var stateDir = ""
     var fileMTimes: [String: Date] = [:]
+    var transcriptStates: [String: (size: UInt64, modified: Date, state: TranscriptTerminalState)] = [:]
     func statePathForSession(_ id: String) -> String { stateDir + "/" + id + ".json" }
     func isDisplayableSession(_ session: Session) -> Bool { true }
     func isHiddenSideChatMenuSession(_ session: Session, now: Double) -> Bool { false }

@@ -180,7 +180,7 @@ function block(signature) {
 }
 const methods = ["notificationSnapshots()", "completionTimestamp(for", "playCompletionSoundIfNeeded()", "completionNoticeSessions()",
   "updateCompletionNotices(", "settleClaudeBackground(", "markCompletionRead(_", "refreshThreadMetadata()", "sessionName(for", "surfaceTag(for",
-  "transcriptTerminalState(\n", "transcriptTail(ofFileAt", "applyTitle()", "applyCompletionBanner(_", "applyAccessibility(to",
+  "transcriptTerminalState(\n", "transcriptTail(ofFileAt", "applyTitle()", "applyCompletionBanner(_", "updateButton(_", "applyAccessibility(to",
   "refreshClaudeSessionMetadata(", "isDisappearedClaudeSession(_", "removeDeletedSessions()", "removeDeadSession(_", "statePathForSession(_", "isDeletedThread(_",
   "statusTitleLayout(label:", "statusTitleFont()", "statusTitleAttributes()", "measuredTextWidth(_", "statusIcon(provider:", "statusIconForeground()",
   "render(state:", "playSoundIfNeeded(for", "activateSession(_", "handleCompletionNoticeClick(", "isArchivedThread(_", "performSessionShortcut()"];
@@ -245,6 +245,8 @@ ${block("    struct StatusTitleLayout {")}
     var claudeMissingSince: [String: Double] = [:]
     var deletedSessionIds: Set<String> = []
     var fileMTimes: [String: Date] = [:]
+    var transcriptStates: [String: (size: UInt64, modified: Date, state: TranscriptTerminalState)] = [:]
+    var measuredTextWidths: [String: CGFloat] = [:]
     let stateDir = ${JSON.stringify(path.join(env.AGENT_STATUSBAR_DIR, "state.d"))}
     var threadMetadata: [String: ThreadMetadata] = [:]
     let threadMetadataStore = ThreadMetadataStore(sqlitePath: ${JSON.stringify(db)})
@@ -276,7 +278,7 @@ ${block("    struct StatusTitleLayout {")}
     func currentStatusTimer() -> String { "" }
     func synchronizeIconAnimation() {}
     func icon(for state: State, frame: Int) -> NSImage { NSImage(size: NSSize(width: 16, height: 16)) }
-    func applyIconOnlyStatus(to button: NSStatusBarButton) { normalRendered = true; statusItem.length = 24 }
+    func applyIconOnlyStatus(to button: NSStatusBarButton, toolTip: String) { normalRendered = true; statusItem.length = 24 }
     func isDisplayableSession(_ session: Session) -> Bool { true }
     func playSystemSound(named name: String) { sounds.append(name) }
     func refreshV2SubagentStates() {}

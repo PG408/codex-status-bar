@@ -148,6 +148,7 @@ ${block("    enum State:")}
 ${block("    struct Session {")}
     var sessions: [String: Session] = [:]
     let taskTimingStore = TaskTimingStore()
+    var transcriptStates: [String: (size: UInt64, modified: Date, state: TranscriptTerminalState)] = [:]
     func isDeletedThread(_ session: Session) -> Bool { false }
     func isSuppressedSession(_ session: Session) -> Bool { false }
     func isDisappearedClaudeSession(_ session: Session) -> Bool { false }

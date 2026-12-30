@@ -270,7 +270,7 @@ check("native presentation, liveness, sounds, clicks, metadata and archive repla
     "isArchivedThread(_", "isDeletedThread(_", "isActiveState(_", "statePathForSession(_", "markArchivedSessionDone(_",
     "isSuppressedSession(_", "sessionName(for", "surfaceTag(for", "openSession(_", "isDesktopSession(_",
     "effectiveState(\n", "clearInterruptedClaudeTools(_", "transcriptTerminalState(\n", "transcriptTail(ofFileAt", "presentationStartedAt(for",
-    "reloadSessions()", "migrateClaudeStateFiles()", "stateFileNames()", "removeCorruptSessionFile(_", "markCompletionRead(_"];
+    "reloadSessions()", "migrateClaudeStateFiles()", "stateFileNames()", "stateFileModificationDates()", "modificationDate(_", "removeCorruptSessionFile(_", "markCompletionRead(_"];
   const source = `
 import Foundation
 import Darwin
@@ -298,6 +298,10 @@ ${block("    struct Session {")}
     let threadMetadataStore = ThreadMetadataStore(sqlitePath: ${JSON.stringify(path.join(dir, "missing.sqlite"))})
     let taskTimingStore = TaskTimingStore()
     var fileMTimes: [String: Date] = [:]
+    var transcriptStates: [String: (size: UInt64, modified: Date, state: TranscriptTerminalState)] = [:]
+    var stateFileListing: (directory: String, modified: Date, names: [String])?
+    var migratedStateFiles: [String: Date]?
+    var migrationPending = false
     var indexedSessionIds: Set<String> = []
     var deletedSessionIds: Set<String> = ["desktop-test"]
     var stateDir = ${JSON.stringify(path.join(env.AGENT_STATUSBAR_DIR, "state.d"))}

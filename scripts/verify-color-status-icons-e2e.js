@@ -55,7 +55,7 @@ function block(signature) {
   assert.equal(depth, 0); return main.slice(start, end + 1);
 }
 const methods = ["updateStatusIconSource(lead:", "render(state:", "synchronizeIconAnimation()", "advanceIconAnimation()",
-  "icon(for", "applyTitle()", "applyIconOnlyStatus(to", "applyCompletionBanner(_", "applyAccessibility(to",
+  "icon(for", "applyTitle()", "applyIconOnlyStatus(to", "updateButton(_", "applyCompletionBanner(_", "applyAccessibility(to",
   "statusTitleLayout(label:", "statusTitleFont()", "statusTitleAttributes()", "measuredTextWidth(_", "currentStatusTimer()", "currentElapsedSeconds()", "elapsed(_",
   "sessionName(for", "statusIcon(provider:", "statusIconForeground()", "installStatusAppearanceObservation()", "menuWillOpen(_"];
 const source = `
@@ -114,6 +114,7 @@ ${block('        if defaults.object(forKey: "showSessionName") != nil {')}
     var showTimer = true, showStatusText = true
     var frameIndex = 0
     var iconAnimationTimer: Timer?
+    var measuredTextWidths: [String: CGFloat] = [:]
     var completionNotices = CompletionNoticeState()
     var menuIsOpen = false
     var statusAppearanceObservation: NSKeyValueObservation?
